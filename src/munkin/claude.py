@@ -81,6 +81,8 @@ class Session:
     prompt: str = ""
     agent: str = ""
     result: str = ""
+    # A command that runs without Claude. What is typed into it goes to the program
+    is_shell: bool = False
 
     def __post_init__(self) -> None:
         self.project = self.project or self.cwd
@@ -211,10 +213,12 @@ def list_sessions(transcripts: Transcripts, dismissed: dict[str, str]) -> list[S
         if not short_id or not re.fullmatch(r"[\w-]+", short_id):
             continue
         job = read_job(short_id)
+        is_shell = job.get("template") == "exec"
         session = Session(
             id=short_id, session_id=item.get("sessionId", ""), name=item.get("name") or short_id, cwd=item.get("cwd", ""),
             status=STATUS_OF_STATE.get(item.get("state", ""), Status.STOPPED),
-            live=item.get("pid") is not None, waiting_for=item.get("waitingFor") or "",
+            live=item.get("pid") is not None or is_shell and item.get("state") == "working", is_shell=is_shell,
+            waiting_for=item.get("waitingFor") or "",
             since=parse_time(job.get("updatedAt")) or parse_time(item.get("startedAt")),
             detail=str(job.get("needs") or job.get("detail") or ""),
             message=transcripts.last_message(item["sessionId"]) if item.get("sessionId") else Message(),
@@ -251,6 +255,14 @@ def start(prompt: str, cwd: str, model: str = "", permission: str = "", agent: s
     options = [*(["--model", model] if model else []), *(["--permission-mode", permission] if permission else []),
                *(["--agent", agent] if agent else [])]
     told = run("--bg", *options, "-n", name_of(prompt), f" {prompt}" if prompt.startswith("-") else prompt, cwd=cwd)
+    return started_id(told)
+
+
+def start_shell(command: str, name: str, cwd: str) -> str:
+    return started_id(run("--bg", "-n", name_of(name), "--exec", f" {command}" if command.startswith("-") else command, cwd=cwd))
+
+
+def started_id(told: str) -> str:
     found = re.search(r"claude attach ([\w-]+)", told)
     return found[1] if found else ""
 

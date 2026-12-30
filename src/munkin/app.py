@@ -25,6 +25,7 @@ from textual.widgets.option_list import Option
 from . import answering, claude, effects, notify, pulls, zodiac
 from .answering import Answering, Pending
 from .arranging import Arranging
+from .away import Away
 from .claude import ClaudeError, Session, Status
 from .complete import Catalog
 from .config import Config, ConfigError, State, load_config
@@ -68,7 +69,8 @@ HELP_KEYS = {
                      ("Shift+↑ ↓", "key.place")],
     "help.manage": [("n", "key.new"), ("Ctrl+R", "key.rename"), ("w", "key.pull"), ("h", "key.history"), ("c", "key.clear"),
                     ("Ctrl+X", "key.stop_delete"), ("s", "key.stop"), ("x", "key.remove")],
-    "help.other": [("o", "key.official"), ("e", "key.effect"), ("p", "key.animal"), ("?", "key.help"), ("q", "key.quit")],
+    "help.other": [("o", "key.official"), ("e", "key.effect"), ("p", "key.animal"), ("l", "key.leave"),
+                   ("?", "key.help"), ("q", "key.quit")],
 }
 # What stands left and right in the help window
 HELP_COLUMNS = (("help.move", "help.waiting", "help.other"), ("help.arrange", "help.manage"))
@@ -152,7 +154,7 @@ class Munkin(Rows, Stage, Arranging, Answering, Managing, App):
         Binding("z", "fold_all"), Binding("g,ctrl+s", "group_by"), Binding("t", "sort_by"), Binding("a", "archive"), Binding("f", "full"),
         Binding("v", "move_to_group"), Binding("w", "open_pull"), Binding("h", "history"), Binding("c", "clear"),
         Binding("ctrl+r", "rename"), Binding("ctrl+t", "pin"),
-        Binding("o", "official"), Binding("e", "choose_effect"), Binding("p", "choose_animal"),
+        Binding("o", "official"), Binding("e", "choose_effect"), Binding("p", "choose_animal"), Binding("l", "leave"),
         Binding("question_mark", "help"), Binding("escape", "cancel"), Binding("q", "quit"),
     ]
 
@@ -374,7 +376,8 @@ class Munkin(Rows, Stage, Arranging, Answering, Managing, App):
         looked_at = self.current_session() if self.app_focus else None
         # Marked by hand as no question
         news = [s for s in news if not (looked_at and s.id == looked_at.id) and (old.get(s.id), s.status) != (Status.MAYBE, Status.DONE)]
-        if not news or not self.config.notifications:
+        # Names and questions are not for those who pass by
+        if not news or not self.config.notifications or self.is_away:
             return
         if len(news) == 1:
             title = f"{news[0].name} · {self.text(f'status.{news[0].status}')}"
@@ -384,6 +387,17 @@ class Munkin(Rows, Stage, Arranging, Answering, Managing, App):
             count = {status: sum(s.status == status for s in news) for status in told}
             body = " · ".join(self.text(f"news.{status}", n=n) for status, n in count.items() if n)
         self.tell_system(title, body)
+
+    @property
+    def is_away(self) -> bool:
+        return isinstance(self.screen, Away)
+
+    def action_leave(self) -> None:
+        self.push_screen(Away())
+
+    def notify(self, *args, **more) -> None:
+        if not self.is_away:
+            super().notify(*args, **more)
 
     def tell_system(self, title: str, body: str) -> None:
         if (sequence := notify.terminal_sequence(title, body)) and self._driver:
@@ -542,12 +556,17 @@ class Munkin(Rows, Stage, Arranging, Answering, Managing, App):
             grid.add_column(overflow="fold")
             if session.status == Status.WAITING and session.detail:
                 grid.add_row(Text(session.detail, style="bold"))
-            if session.message.text:
+            if session.is_shell:
+                grid.add_row(Text(f"$ {session.prompt}", style="bold"))
+                if session.detail:
+                    grid.add_row(Text(session.detail))
+            elif session.message.text:
                 grid.add_row(Message(session.message.text, code_theme=PlainCode()))
             else:
                 grid.add_row(Text(self.text("preview.none"), style=self.palette.muted))
             if not session.live:
-                grid.add_row(Text(self.text("preview.idle"), style=Style(color=self.palette.accent, meta={ON_CLICK: "app.enter_session"})))
+                idle = self.text("preview.shell" if session.is_shell else "preview.idle")
+                grid.add_row(Text(idle, style=Style(color=self.palette.accent, meta={ON_CLICK: "app.enter_session"})))
             return grid
         if group := self.current_header():
             grid = Table.grid(padding=(0, 1, 1, 0), expand=True)

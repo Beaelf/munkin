@@ -35,7 +35,10 @@ uv run ruff check .
 
 | `src/munkin/` 下的文件 | 作用 |
 |---|---|
-| `app.py` | 主界面和按键 |
+| `app.py` | 主界面和按键，由下面两行的文件组成 |
+| `rows.py`、`stage.py`、`session_list.py` | 列表里每行写什么、列表控件本身、什么时候播哪个特效 |
+| `arranging.py`、`answering.py`、`managing.py` | 每个按键做什么，分类和 `docs/keys.zh.md` 一样 |
+| `away.py`、`cat_and_mouse.py` | 离开时遮住全部的页面 |
 | `windows.py` | 小窗口：确认、选择、特效、清理 |
 | `progress.py` | 快到期、停住、可以清理的规则。不涉及界面，容易测 |
 | `pulls.py`、`tickets.py`、`lookup.py` | 查 PR 和单子，不让列表等着 |

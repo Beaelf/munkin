@@ -38,6 +38,11 @@ elif args[0] == "--bg":
     items = json.loads((home / "sessions.json").read_text())
     item = {"id": "new1", "sessionId": "full-new1", "name": args[args.index("-n") + 1],
             "state": "working", "pid": 9, "status": "busy", "cwd": os.getcwd()}
+    if "--exec" in args:
+        # As the real one: no process id, and what it is stands in the job
+        del item["pid"], item["status"]
+        (home / "jobs" / "new1").mkdir(parents=True)
+        (home / "jobs" / "new1" / "state.json").write_text(json.dumps({"template": "exec", "intent": args[args.index("--exec") + 1]}))
     (home / "sessions.json").write_text(json.dumps([*items, item]))
     print("backgrounded · new1\n  claude attach new1   open it\n  claude stop new1")
 elif args[0] == "stop" and (home / "stops").exists():

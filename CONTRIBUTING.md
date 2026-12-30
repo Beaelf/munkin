@@ -35,7 +35,10 @@ uv run ruff check .
 
 | File in `src/munkin/` | What it does |
 |---|---|
-| `app.py` | The main screen and its keys |
+| `app.py` | The main screen and its keys. It is put together from the next two rows |
+| `rows.py`, `stage.py`, `session_list.py` | What stands in the list, and the widget that shows it; when which effect plays |
+| `arranging.py`, `answering.py`, `managing.py` | What the keys do, in the groups of `docs/keys.md` |
+| `away.py`, `cat_and_mouse.py` | The page that hides everything |
 | `windows.py` | Small windows: questions, choices, effects, clearing away |
 | `progress.py` | What is due, lies still, or can be cleared away. No interface, easy to test |
 | `pulls.py`, `tickets.py`, `lookup.py` | Asking `gh` and the ticket command without making the list wait |

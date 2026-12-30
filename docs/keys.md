@@ -66,6 +66,7 @@ In the window for a new session:
 While you write what to do, you can also type:
 
 - **`/`** for skills and commands. The one you take is moved to the front.
+- **`!`** at the beginning to run a shell command instead of Claude, such as `! make test`. It gets its own row: `→` shows its output, also after it has finished, and does not run it again. Its output is gone once you take it out of the list.
 - **`@`** for folders, agents and files. A folder is where the session will run, an agent is what it will run as, and a file stays in the text.
 
 `↑` `↓` choose, `Enter` or `Tab` take it, `Esc` only closes the list.
@@ -77,6 +78,7 @@ While you write what to do, you can also type:
 | `o` | Claude's own agent view |
 | `e` | Choose the [effect](effects.md) at the top left and see each one play; clicking it does the same |
 | `p` | Choose the animal, in the same window |
+| `l` | Leave your desk: a cat and a mouse on an empty page hide the whole window, and no notification shows. Any key or click brings the list back. It does not lock the computer |
 | `?` | All keys |
 | `q` | Quit. The sessions keep running |
 

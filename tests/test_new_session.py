@@ -4,6 +4,8 @@ import json
 import pytest
 from test_screen import COLUMNS, DOWN, ELSEWHERE, FOCUSED, LEFT, LINES, LIST, RIGHT, UP, Program, click, program, rows  # noqa: F401
 
+from munkin.new_session import Draft
+
 LATER = 3
 
 
@@ -335,3 +337,33 @@ def test_keys_faster_than_the_window(window, fake):
     window.until(lambda: started(fake), LATER)
     assert started(fake) == ["--bg", "--model", "opus", "--permission-mode", "plan", "-n", "go", "go"]
     assert cwd_of_new(window, fake).endswith("/site")
+
+
+def test_run_a_shell_command(window, fake):
+    window.press(b"! ls /tmp")
+    window.until(lambda: "without Claude" in text(window), LATER)
+    # The path is no skill, so Enter starts it
+    window.press(b"\r")
+    window.until(lambda: started(fake), LATER)
+    assert started(fake) == ["--bg", "-n", "ls /tmp", "--exec", "ls /tmp"]
+    window.until(lambda: "ls /tmp" in text(window) and "New session" not in text(window), LATER)
+    fake.add("sh1", "ABC-7 build", "failed")
+    fake.job("sh1", template="exec", intent="make build", detail="exit 1")
+    window.until(lambda: "build" in text(window), LATER)
+    y = next(y for y, line in enumerate(window.screen.display) if "build" in line)
+    click(window, (12, y))
+    window.until(lambda: "$ make build" in text(window) and "exit 1" in text(window) and "see its output" in text(window), LATER)
+    # Nothing is typed into a program that is not Claude
+    for key in (b"m", b"\x12"):
+        window.press(key)
+        window.until(lambda: "no Claude in it" in text(window), LATER)
+    window.look(0.5)
+    assert not fake.typed("sh1")
+
+
+@pytest.mark.parametrize("prompt, prefix, command", [
+    ("! make test", "", "make test"), ("ABC-1 !make", "ABC-1 ", "make"), ("!", "", ""),
+    ("fix it!", "", None), ("ABC-1 fix !important", "ABC-1 ", None),
+])
+def test_what_is_a_shell_command(prompt, prefix, command):
+    assert Draft(prompt, prefix=prefix).command == command

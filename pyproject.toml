@@ -26,3 +26,7 @@ line-length = 140
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+# Drawing code: tables of numbers and short curves
+"src/munkin/cat_and_mouse.py" = ["E501", "E731"]

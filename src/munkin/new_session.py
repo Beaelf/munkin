@@ -1,6 +1,6 @@
 """The window for a new session: what to do, and where and how to run it."""
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from rich.cells import set_cell_size
 from rich.style import Style
@@ -41,6 +41,14 @@ class Draft:
     model: str = ""
     permission: str = ""
     agent: str = ""
+    # The name of the group it starts with, written there by munkin
+    prefix: str = ""
+
+    @property
+    def command(self) -> str | None:
+        """What stands after a "!" at the beginning: a shell command. None if it is something for Claude."""
+        text = self.prompt.strip().removeprefix(self.prefix.strip()).strip()
+        return text[1:].strip() if text.startswith("!") else None
 
 
 class InOrder:
@@ -287,6 +295,8 @@ class NewSession(ModalScreen[bool]):
             return
         if self.menu_open:
             key = "menu"
+        elif replace(self.draft, prompt=self.query_one("#new-prompt").text).command is not None:
+            key = "shell"
         elif self.focused is self.query_one("#new-prompt"):
             key = "prompt"
         elif self.focused is self.query_one("#new-folder"):
@@ -446,6 +456,9 @@ class NewSession(ModalScreen[bool]):
         prompt = self.query_one("#new-prompt")
         row, column = prompt.cursor_location
         token = token_at(prompt.document.get_line(row), column) if self.focused is prompt and prompt.selection.is_empty else None
+        if token and replace(self.draft, prompt=prompt.text).command is not None:
+            # A path in a command, not a skill
+            token = None
         if token and self.closed_at == (row, token.start):
             token = None
         elif not token:
@@ -537,7 +550,7 @@ class NewSession(ModalScreen[bool]):
         if not self.take_folder() or not full_path(short_path(self.draft.folder)):
             self.set_focus(self.query_one("#new-folder"))
             self.warn("new.no_folder")
-        elif not self.draft.prompt.strip():
+        elif not self.draft.prompt.strip() or self.draft.command == "":
             self.set_focus(self.query_one("#new-prompt"))
             self.warn("new.empty")
         else:

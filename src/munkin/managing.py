@@ -34,8 +34,8 @@ class Managing:
         if not session:
             # The name of a group is changed where it was given
             self.action_move_to_group()
-        elif session.waiting_for:
-            self.notify(self.text("rename.dialog"), severity="warning")
+        elif session.is_shell or session.waiting_for:
+            self.notify(self.text("shell.no_claude" if session.is_shell else "rename.dialog"), severity="warning")
         else:
             def choices(typed: str) -> list[Choice]:
                 if not typed or typed == session.name:
@@ -235,7 +235,7 @@ class Managing:
 
         # A name found in names is written into the new one too, so that others see it
         prefix = f"{group.name} " if group.name and not group.manual else ""
-        draft = Draft(self.unsent or prefix, folder)
+        draft = Draft(self.unsent or prefix, folder, prefix=prefix)
 
         def closed(is_start: bool | None) -> None:
             if is_start:
@@ -254,7 +254,10 @@ class Managing:
     @work(thread=True)
     def start_session(self, draft: Draft, group: Label) -> None:
         try:
-            new_id = claude.start(draft.prompt.strip(), draft.folder, draft.model, draft.permission, draft.agent)
+            if draft.command:
+                new_id = claude.start_shell(draft.command, draft.prefix + draft.command, draft.folder)
+            else:
+                new_id = claude.start(draft.prompt.strip(), draft.folder, draft.model, draft.permission, draft.agent)
         except (ClaudeError, OSError) as error:
             self.call_from_thread(self.start_failed, draft, str(error))
             return

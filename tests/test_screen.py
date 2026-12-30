@@ -916,3 +916,17 @@ def test_no_animal_in_a_low_window(program):
     program.until(lambda: "at least 32 rows" in "".join(program.screen.display))
     program.press(b"e")
     program.until(lambda: "Effects need a window" in "".join(program.screen.display))
+
+
+def test_nothing_about_the_work_is_seen_while_away(program, fake):
+    program.until(lambda: program.shows(FOCUSED, "deploy"))
+    program.press(b"l")
+    program.until(lambda: "ABC" not in "".join(program.screen.display) and "need" not in "".join(program.screen.display), 2)
+    fake.change("bbb1", state="blocked", status="waiting", waitingFor="input needed", pid=8)
+    program.look(1.5)
+    seen = "".join(program.screen.display)
+    assert not any(char.isalnum() for char in seen)
+    assert not fake.notified()
+    # The key only comes back; "q" would quit
+    program.press(b"q")
+    program.until(lambda: program.shows(FOCUSED, "deploy"), 2)

@@ -83,7 +83,9 @@ class Answering:
         session = self.current_session()
         if not session:
             return
-        if session.waiting_for:
+        if session.is_shell:
+            self.notify(self.text("shell.no_claude"), severity="warning")
+        elif session.waiting_for:
             self.notify(self.text("restate.dialog"), severity="warning")
         elif session.status == Status.WORKING:
             self.notify(self.text("restate.busy"), severity="warning")
