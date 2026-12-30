@@ -331,3 +331,18 @@ async def test_leaves_the_size_alone_while_another_program_is_in_front(desk, fak
         terminal.notice_resize()
         await pilot.pause(0.4)
         assert not sizes and terminal.resized_elsewhere
+
+
+async def test_news_from_a_field_while_the_new_session_window_closes(desk):
+    async with desk.run_test(size=SIZE) as pilot:
+        await until(pilot, lambda: desk.is_drawn and desk.current_session())
+        await pilot.press("n")
+        await until(pilot, lambda: getattr(desk.screen, "is_reading", True) is False)
+        window = desk.screen
+        # The menu goes before the text does
+        await window.query_one("#new-menu").remove()
+        window.text_changed()
+        window.cursor_moved()
+        window.on_descendant_focus()
+        window.catalog_read(window.draft.folder, None)
+        assert not window.is_drawn

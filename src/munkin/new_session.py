@@ -266,7 +266,14 @@ class NewSession(ModalScreen[bool]):
     def action_move_field(self, step: int) -> None:
         self.move_field(step)
 
+    @property
+    def is_drawn(self) -> bool:
+        """False while the window opens or closes. News from its fields may still come in then."""
+        return all(self.query(name) for name in ("#new-prompt", "#new-menu", "#new-folder", "#new-folders", "#new-agent", "#new-keys"))
+
     def on_descendant_focus(self) -> None:
+        if not self.is_drawn:
+            return
         if self.focused is not self.query_one("#new-folder") and self.folders_open:
             # Left with the mouse: what is shown is what will be used
             self.set_folder(self.draft.folder)
@@ -408,7 +415,7 @@ class NewSession(ModalScreen[bool]):
         if found:
             self.app.catalogs[folder] = found
         # Read after the window was closed
-        if folder != self.draft.folder or not self.query("#new-agent"):
+        if folder != self.draft.folder or not self.is_drawn:
             return
         self.is_reading = False
         self.show_agents()
@@ -423,13 +430,16 @@ class NewSession(ModalScreen[bool]):
 
     @on(TextArea.Changed, "#new-prompt")
     def text_changed(self) -> None:
+        if not self.is_drawn:
+            return
         self.warning = ""
         self.draw_keys()
         self.list_suggestions()
 
     @on(TextArea.SelectionChanged, "#new-prompt")
     def cursor_moved(self) -> None:
-        self.list_suggestions()
+        if self.is_drawn:
+            self.list_suggestions()
 
     def list_suggestions(self, keep: bool = False) -> None:
         """Always for the text as it is now, whatever message led here."""
