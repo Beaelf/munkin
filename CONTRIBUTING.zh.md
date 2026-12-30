@@ -1,0 +1,54 @@
+# 参与开发
+
+[English](CONTRIBUTING.md)
+
+问题和想法写到 [issues](https://github.com/Beaelf/wigwag/issues)。比修 bug 更大的改动，先开 issue 说清楚要做成什么样，再写代码。
+
+## 准备
+
+需要 [uv](https://docs.astral.sh/uv/)。跑测试不需要 Claude Code。
+
+```
+uv sync
+uv run wigwag          # 打开的是你真实的 session
+uv run pytest -n auto      # 用假的 claude 命令，不会碰你的 session
+uv run ruff check .
+```
+
+## 怎么改
+
+1. **先写一个会失败的测试。** 修 bug，就写能重现它的；加功能，每条规则写一个。
+2. **测屏幕上看到的。** `tests/test_screen.py` 会在终端里启动真实程序，按键，再读屏幕。只检查变量的测试漏过 bug，比如选中的那一行没有高亮。
+3. **文字写两份。** 界面文字在 `i18n.py` 里写中英文，按键和配置在 `docs/` 里写中英文。按键有没有写进文档，测试会检查。
+4. **用真实 session 试一遍**，只要改动涉及打开、回答、停止或删除。为此新建一个，试完删掉。
+5. **提 PR。** macOS 和 Linux 上的测试都通过才能合并。
+
+## 容易踩的线
+
+- **不替用户做决定。** 不往授权确认里输入任何东西；输入框里有草稿时，不发送任何内容。
+- **优先用 Claude Code 的命令。** `claude agents --json` 这类命令是正式支持的。`~/.claude` 下的文件随时可能变，只能用来补充信息，读不到时程序也要能用。
+- **数据不离开本机**，除非用户自己配置了。
+- **有合理默认值的，不加配置项。** 个人习惯放进配置文件，不写进代码。
+- **颜色只从 `theme.py` 取。**
+
+## 代码在哪
+
+| `src/wigwag/` 下的文件 | 作用 |
+|---|---|
+| `app.py` | 主界面、按键和小窗口 |
+| `claude.py` | 所有和 Claude Code 打交道的部分 |
+| `terminal.py` | 右边正在运行的 session |
+| `groups.py` | 分组、排序和过滤。不涉及界面，容易测 |
+| `new_session.py`、`complete.py`、`folders.py` | 新建窗口，以及 `/`、`@` 和路径的候选 |
+| `effects.py`、`zodiac.py` | 左上角的特效 |
+| `copying.py`、`keys.py` | 鼠标选字，以及把按键传给 session |
+| `theme.py`、`i18n.py`、`config.py`、`parts.py` | 配色、文字、配置和公用的小部件 |
+
+`tests/fake_claude.py` 在测试里代替 `claude` 命令。
+
+## 发布
+
+1. `main` 上的测试全部通过。
+2. 新建一个真实 session，走一遍：打开、打字、回答提问、看授权确认、停止、删除。Claude Code 升级后行为有没有变，自动测试测不出来。
+3. 把 [CHANGELOG.md](CHANGELOG.md) 里「Unreleased」下的内容移到新版本，并改 `pyproject.toml` 里的版本号。
+4. 给提交打上 `v<版本号>` 的标签并推送。
