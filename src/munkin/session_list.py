@@ -10,7 +10,7 @@ from textual.strip import Strip
 from textual.widgets import OptionList
 
 from .claude import Status
-from .parts import MARKER, ON_CLICK
+from .parts import MARKER
 
 LIST_WIDTH = 56
 # Without padding, scrollbar and a gap before it
@@ -51,11 +51,7 @@ class SessionList(OptionList):
         if index is None or self.get_option_at_index(index).disabled:
             return
         self.highlighted = index
-        if event.style.meta.get(ON_CLICK):
-            # The app does what the text says, but only once
-            if event.chain > 1:
-                event.stop()
-        elif event.chain == 2 or self.app.current_header():
+        if event.chain == 2 or self.app.current_header():
             self.action_select()
 
     def render_line(self, y: int) -> Strip:

@@ -30,7 +30,8 @@ class Screen(pyte.Screen):
 
 
 class Program:
-    def __init__(self, home, background: bytes = b"f7f7/f8f8/f8f8", lines: int = LINES) -> None:
+    def __init__(self, home, background: bytes = b"f7f7/f8f8/f8f8", lines: int = LINES,
+                 command: list[str] | None = None, env: dict[str, str] | None = None) -> None:
         self.background = background
         self.screen = Screen(COLUMNS, lines)
         self.stream = pyte.ByteStream(self.screen)
@@ -39,10 +40,13 @@ class Program:
         env = os.environ | {"TERM": "xterm-256color", "COLORTERM": "truecolor", "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8",
                             "CLAUDE_CONFIG_DIR": str(home), "XDG_CONFIG_HOME": str(home), "XDG_STATE_HOME": str(home),
                             # A size left in the environment must not win over that of the window
-                            "COLUMNS": "80", "LINES": "24"}
-        self.process = subprocess.Popen([sys.executable, "-m", "munkin.app"], stdin=child, stdout=child, stderr=child,
+                            "COLUMNS": "80", "LINES": "24"} | (env or {})
+        self.process = subprocess.Popen(command or [sys.executable, "-m", "munkin.app"], stdin=child, stdout=child, stderr=child,
                                         env=env, start_new_session=True)
         os.close(child)
+
+    def can_read(self, seconds: float) -> bool:
+        return bool(select.select([self.master], [], [], seconds)[0])
 
     def look(self, seconds: float) -> None:
         end = time.monotonic() + seconds

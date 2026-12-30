@@ -45,7 +45,7 @@ Grouping, order, folded groups, the archive and what is pinned are remembered fo
 |---|---|
 | `n` | New session. Starts in the folder and the group of the selected session; folder, model, permissions and agent can be changed |
 | `Ctrl+R` | Rename, in Claude's own view too. On the header of a group made by hand: rename the group |
-| `w` | Open its pull request in the browser, or choose if there are several. A click on the number does the same |
+| `w` | Open its pull request in the browser, or choose if there are several. A click on it above the right side does the same |
 | `h` | Earlier sessions: every conversation of any project that is not in the list. The one you choose comes back, and does nothing until you write |
 | `c` | Clear away: lists sessions whose ticket is closed, whose pull requests are merged, or that finished long ago. The ticked ones leave the list |
 | `Ctrl+X` | Stop. Again within 2 seconds: take it out of the list, `Esc` keeps it. On a header: the whole group, after a confirmation |
@@ -78,7 +78,7 @@ While you write what to do, you can also type:
 | `o` | Claude's own agent view |
 | `e` | Choose the [effect](effects.md) at the top left and see each one play; clicking it does the same |
 | `p` | Choose the animal, in the same window |
-| `l` | Leave your desk: a cat and a mouse on an empty page hide the whole window, and no notification shows. Any key or click brings the list back. It does not lock the computer |
+| `l` | Leave your desk: a short film, played over and over, hides the whole window, and no notification shows. Any key or click brings the list back. It does not lock the computer. The film needs a terminal that shows pictures (Kitty graphics protocol, as in Ghostty and kitty); others, and tmux and screen, show a cat and a mouse drawn with characters |
 | `?` | All keys |
 | `q` | Quit. The sessions keep running |
 

@@ -39,6 +39,8 @@ uv run ruff check .
 | `rows.py`、`stage.py`、`session_list.py` | 列表里每行写什么、列表控件本身、什么时候播哪个特效 |
 | `arranging.py`、`answering.py`、`managing.py` | 每个按键做什么，分类和 `docs/keys.zh.md` 一样 |
 | `away.py`、`cat_and_mouse.py` | 离开时遮住全部的页面 |
+| `film.py`、`away.film` | 这个页面播放的短片，文件由 `tools/pack_film.py` 从图片打包 |
+| `asking.py` | 启动前问清终端能做什么 |
 | `windows.py` | 小窗口：确认、选择、特效、清理 |
 | `progress.py` | 快到期、停住、可以清理的规则。不涉及界面，容易测 |
 | `pulls.py`、`tickets.py`、`lookup.py` | 查 PR 和单子，不让列表等着 |

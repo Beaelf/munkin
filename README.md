@@ -49,7 +49,7 @@ A git repository is one project, with its worktrees. If something spans several 
 
 ### See how far everything is
 
-- **Pull requests:** a session that opened one shows its number and how it stands: `✓` ready to merge, `✗` needs work, `…` waits for others. `w` opens it.
+- **Pull requests:** select a session that opened one, and the line above it shows the number and how it stands: ready to merge, checks failed, or waiting for review. `w` opens it.
 - **Tickets:** [set a command that looks them up](docs/config.md#how-a-ticket-stands), and headers show their status, with what is due soon or lies still in red.
 - **No need to watch:** you get a notification when a session needs you, is done, or failed.
 

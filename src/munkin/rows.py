@@ -13,7 +13,7 @@ from .folders import cut_path
 from .groups import ARCHIVED, PINNED, Group, Grouping, Section
 from .parts import ON_CLICK, styled
 from .progress import Progress
-from .pulls import MARKS, PullState
+from .pulls import PullState
 from .session_list import ROW_WIDTH, SPINNER, STATUS_ICON, spread
 from .tickets import Ticket, TicketError
 
@@ -43,7 +43,7 @@ class Rows:
         left.append(name, style="" if session.needs_me or session.status == Status.WORKING else self.palette.muted)
         # Inside a group its header says how the work stands
         how = self.progress_of([session])
-        right = self.facts(how, 1) if not is_shown else self.pull_fact(how)
+        right = self.facts(how, 1) if not is_shown else Text()
         if right:
             right.append("  ")
         if how.still and not is_shown:
@@ -64,15 +64,35 @@ class Rows:
         return progress.measure(shown, self.ticket_of(shown[0]) if shown else None, self.pulls.get, datetime.now().astimezone())
 
     def pull_fact(self, how: Progress) -> Text:
+        """Above the session on the right: a click opens it. In the list one would open it by accident."""
         fact, state = Text(), how.pull_state
         if state is None:
             return fact
         if len(how.links) == 1:
-            words = pulls.number(how.links[0]) + (MARKS[state] if state in MARKS else f" {self.text(f'pull.{state}')}")
+            words = f"{pulls.number(how.links[0])} {self.text(f'pull.{state}')}".strip()
+        elif state == PullState.MERGED:
+            words = self.text("pull.all_merged")
         else:
-            words = self.text("pull.all_merged") if state == PullState.MERGED else self.text("pull.count", n=len(how.links))
+            # Of many, only those that are not over are worth a word
+            count = {one: sum(p.state == one for p in how.pulls) for one in (PullState.FAILED, PullState.READY, PullState.PENDING)}
+            open_ones = [f"{n} {self.text(f'pull.{one}')}" for one, n in count.items() if n]
+            words = " · ".join([self.text("pull.count", n=len(how.links)), *open_ones])
         colour = {PullState.FAILED: self.palette.urgent, PullState.READY: self.palette.accent}.get(state, self.palette.muted)
         return fact.append(words, style=Style(color=colour, meta={ON_CLICK: "app.open_pull"}))
+
+    def title_line(self, session: Session | None, header: Section | Group | None) -> Text:
+        """Above the right side: the whole name of what is selected, then what the list has no room for."""
+        name = session.name if session else self.header_title(header) if header else ""
+        rest = []
+        how = self.progress_of([session] if session else header.sessions if header and header.name else [])
+        if session:
+            rest.append(styled(self.text(f"status.{session.status}"), self.status_style[session.status]))
+            if how.ticket and how.ticket.status:
+                rest.append(styled(f"{self.ticket_name(session)} {how.ticket.status}", self.palette.muted))
+        if pull := self.pull_fact(how):
+            rest.append(pull)
+        # Without enough room the end is cut, not the name
+        return Text("   ", no_wrap=True, overflow="ellipsis").join([Text(name, style="bold"), *rest])
 
     def facts(self, how: Progress, room: int = 100) -> Text:
         """How a piece of work stands. What does not fit goes, the least important first. `room` 1 is for a row of its own."""
@@ -83,8 +103,6 @@ class Rows:
             found.append(styled(self.text(key, n=abs(days)), self.palette.urgent))
         if how.still and room > 1:
             found.append(styled(self.text("still", n=how.still), self.palette.urgent))
-        if pull := self.pull_fact(how):
-            found.append(pull)
         if room > 1 and how.ticket and how.ticket.status:
             style = self.palette.muted if how.ticket.closed else self.palette.accent
             # What matters first when there is no room, but read first

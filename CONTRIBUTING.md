@@ -39,6 +39,8 @@ uv run ruff check .
 | `rows.py`, `stage.py`, `session_list.py` | What stands in the list, and the widget that shows it; when which effect plays |
 | `arranging.py`, `answering.py`, `managing.py` | What the keys do, in the groups of `docs/keys.md` |
 | `away.py`, `cat_and_mouse.py` | The page that hides everything |
+| `film.py`, `away.film` | The film on that page. `tools/pack_film.py` makes the file from pictures |
+| `asking.py` | What the terminal can do, asked before the app starts |
 | `windows.py` | Small windows: questions, choices, effects, clearing away |
 | `progress.py` | What is due, lies still, or can be cleared away. No interface, easy to test |
 | `pulls.py`, `tickets.py`, `lookup.py` | Asking `gh` and the ticket command without making the list wait |

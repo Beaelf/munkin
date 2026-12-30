@@ -25,7 +25,6 @@ class PullState(StrEnum):
 
 
 OVER = (PullState.CLOSED, PullState.MERGED)
-MARKS = {PullState.FAILED: " ✗", PullState.READY: " ✓", PullState.PENDING: " …", PullState.UNKNOWN: ""}
 
 
 @dataclass(frozen=True)

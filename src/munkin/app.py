@@ -1,7 +1,9 @@
 """The main screen: sessions on the left, the selected one live on the right."""
 import argparse
+import asyncio
 import os
 import shutil
+import signal
 import subprocess
 import sys
 from datetime import datetime
@@ -22,7 +24,7 @@ from textual.timer import Timer
 from textual.widgets import ContentSwitcher, Input, OptionList, Static
 from textual.widgets.option_list import Option
 
-from . import answering, claude, effects, notify, pulls, zodiac
+from . import answering, asking, claude, effects, film, notify, pulls, zodiac
 from .answering import Answering, Pending
 from .arranging import Arranging
 from .away import Away
@@ -43,7 +45,7 @@ from .rows import Rows
 from .session_list import LIST_WIDTH, SPINNER_SECONDS, STATUS_ICON, SessionList
 from .stage import ANSWERED, LONG_WAIT_SECONDS, Stage
 from .terminal import Terminal
-from .theme import PALETTES, Message, Palette, PlainCode, detect_palette, markdown_theme
+from .theme import PALETTES, UNKNOWN, Message, Palette, PlainCode, markdown_theme, parse_background
 from .tickets import Ticket
 from .windows import Choice, Dialog, Picker
 
@@ -158,9 +160,11 @@ class Munkin(Rows, Stage, Arranging, Answering, Managing, App):
         Binding("question_mark", "help"), Binding("escape", "cancel"), Binding("q", "quit"),
     ]
 
-    def __init__(self, config: Config, palette: Palette) -> None:
+    def __init__(self, config: Config, palette: Palette, pictures: asking.Pictures | None = None) -> None:
         # The style sheet is built in the constructor and already needs the colours
         self.palette = palette
+        # None if the terminal shows no pictures
+        self.pictures = pictures
         super().__init__(ansi_color=True)
         self.console.push_theme(markdown_theme(palette))
         self.status_style = {
@@ -211,7 +215,7 @@ class Munkin(Rows, Stage, Arranging, Answering, Managing, App):
 
     def get_css_variables(self) -> dict[str, str]:
         ours = {"desk-line": self.palette.line, "desk-accent": self.palette.accent, "desk-wait": self.palette.wait,
-                "desk-urgent": self.palette.urgent, "desk-selected": self.palette.selected}
+                "desk-urgent": self.palette.urgent, "desk-selected": self.palette.selected or self.palette.line}
         return super().get_css_variables() | ours
 
     def compose(self) -> ComposeResult:
@@ -230,6 +234,8 @@ class Munkin(Rows, Stage, Arranging, Answering, Managing, App):
 
     def on_mount(self) -> None:
         self.theme = "ansi-dark"
+        # Ends as with "q", which leaves the terminal as it was
+        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, self.exit)
         self.list_box.focus()
         self.refresh_sessions()
         self.set_interval(REFRESH_SECONDS, self.refresh_sessions)
@@ -393,7 +399,7 @@ class Munkin(Rows, Stage, Arranging, Answering, Managing, App):
         return isinstance(self.screen, Away)
 
     def action_leave(self) -> None:
-        self.push_screen(Away())
+        self.push_screen(Away(self.pictures))
 
     def notify(self, *args, **more) -> None:
         if not self.is_away:
@@ -401,10 +407,15 @@ class Munkin(Rows, Stage, Arranging, Answering, Managing, App):
 
     def tell_system(self, title: str, body: str) -> None:
         if (sequence := notify.terminal_sequence(title, body)) and self._driver:
-            self._driver.write(sequence)
-            self._driver.flush()
+            self.write_to_terminal(sequence)
         else:
             self.run_worker(partial(notify.show_with_system, title, body), thread=True)
+
+    def write_to_terminal(self, orders: str) -> None:
+        """In line with what Textual writes, so that neither ends up inside the other."""
+        if self._driver:
+            self._driver.write(orders)
+            self._driver.flush()
 
     @work(thread=True)
     def check_version(self) -> None:
@@ -604,11 +615,7 @@ class Munkin(Rows, Stage, Arranging, Answering, Managing, App):
         self.part("#top").update(top)
 
         session, header = self.current_session(), self.current_header()
-        name = session.name if session else self.header_title(header) if header else ""
-        title = Text(name, style="bold", no_wrap=True, overflow="ellipsis")
-        if session:
-            title.append(f"   {self.text(f'status.{session.status}')}", style=self.status_style[session.status])
-        self.part("#title").update(title)
+        self.part("#title").update(self.title_line(session, header))
 
         terminal = self.terminals.get(session.id) if session else None
         self.screen_stack[0].query_one("#views", ContentSwitcher).current = terminal.id if terminal else PREVIEW
@@ -811,8 +818,14 @@ def main() -> None:
     # Some shells and tools export a fixed size. It would win over the real one, here and in the sessions we show
     for name in ("COLUMNS", "LINES"):
         os.environ.pop(name, None)
-    desk = Munkin(config, PALETTES.get(config.theme) or detect_palette())
-    desk.run()
+    reply = asking.ask()
+    desk = Munkin(config, PALETTES.get(config.theme) or parse_background(reply) or UNKNOWN, asking.read(reply))
+    try:
+        desk.run()
+    finally:
+        if desk.pictures:
+            # Also after a crash, when the page had no chance to
+            print(film.CLEAR, end="", flush=True)
     if desk.error_file:
         sys.exit(desk.text("error.crash", path=desk.error_file))
 

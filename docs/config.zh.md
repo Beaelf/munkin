@@ -8,7 +8,7 @@
 | `theme` | 配色，`"light"` 或 `"dark"` | 自动识别终端背景 |
 | `animal` | `false` 不显示左上角的[特效](effects.zh.md)和生肖。窗口不到 32 行高时本来就不显示 | 显示，用当年的生肖 |
 | `ticket_pattern` | 名字里哪部分相同就归一组，正则表达式，不分大小写。名字像 `login: dev` 的，写 `'^[^:]+(?=:)'` | 识别 `ABC-123` 和 `#123` |
-| `ticket_command` | 查一张单子现在怎样的命令，[见下面](#单子的状态) | 组标题上只显示 PR |
+| `ticket_command` | 查一张单子现在怎样的命令，[见下面](#单子的状态) | 不显示单子的状态 |
 | `notifications` | `false` 不弹[通知](#通知) | 弹 |
 | `restate_skill` | 按 `m` 时运行的 skill 或 slash command，session 所在的项目里要能用到它 | 用自带的提示词 |
 | `restate_prompt_file` | 按 `m` 时发送的提示词文件，路径相对于配置文件。和 `restate_skill` 只能选一个 | 用自带的提示词 |
@@ -41,11 +41,11 @@ ticket_command = "my-ticket {ticket}"
 
 session 提了哪些 PR，来自 Claude Code 的记录；PR 的状态用 [`gh`](https://cli.github.com) 命令查，需要装好并登录。没有它就只显示编号。
 
-| 符号 | 意思 |
+| 右边顶部显示 | 意思 |
 |---|---|
-| `✓` | 检查通过，没有人拦着，可以合并 |
-| `✗` | 检查没通过，或 reviewer 要求修改 |
-| `…` | 在等检查或等 review |
+| 可以合并 | 检查通过，没有人拦着 |
+| 检查没通过，或要求修改 | 检查失败，或 reviewer 要求修改 |
+| 等检查或等 review | 还没有结果 |
 
 ## 通知
 

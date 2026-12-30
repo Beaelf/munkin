@@ -52,9 +52,23 @@ async def test_pull_requests_are_shown_and_opened(fake, desk, opened):
     fake.job("bbb1", pulls=[merged, failed])
     fake.job("ccc1", pulls=[merged, "https://evil.example/x", 5])
     async with desk.run_test(size=(140, 40)) as pilot:
-        await until(pilot, lambda: "#304 ✓" in row(desk, "develop") and "2 PRs" in row(desk, "ABC-102")
-                    and "#290 merged" in row(desk, "docs"))
-        assert "#304 ✓" in row(desk, "▾ ABC-101")
+        def title() -> str:
+            return str(desk.part("#title").content)
+        await go(pilot, "aaa1")
+        await until(pilot, lambda: "#304 ready to merge" in title())
+        await go(pilot, "ccc1")
+        await until(pilot, lambda: "#290 merged" in title())
+        await go(pilot, "bbb1")
+        await until(pilot, lambda: "2 PRs · 1 checks failed" in title())
+        # The list stays free of them, so that a click there only selects
+        assert not any("#" in line or "PR" in line for line in rows(desk))
+        for x in range(4, app.LIST_WIDTH - 4, 3):
+            await pilot.click("#list", offset=(x, 3))
+        assert not opened
+        await go(pilot, "aaa1")
+        await pilot.click("#title", offset=(title().index("#304") + 1, 0))
+        await until(pilot, lambda: opened == [ready])
+        opened.clear()
         await go(pilot, "aaa1")
         await pilot.press("w")
         assert opened == [ready]
@@ -74,7 +88,8 @@ async def test_pull_requests_are_shown_and_opened(fake, desk, opened):
 async def test_without_gh_the_number_is_shown(fake, desk):
     fake.job("bbb1", pulls=["https://github.com/me/shop/pull/7"])
     async with desk.run_test(size=(140, 40)) as pilot:
-        await until(pilot, lambda: "#7 done" in row(desk, "ABC-102"))
+        await go(pilot, "bbb1")
+        await until(pilot, lambda: str(desk.part("#title").content).endswith("#7"))
 
 
 async def test_ticket_and_deadline_in_the_header(fake):
@@ -181,7 +196,7 @@ async def test_clear_away(fake, desk):
     fake.add("old1", "old one", "stopped", startedAt=ago(9 * 1440))
     fake.add("old2", "old two", "done", startedAt=ago(9 * 1440))
     async with desk.run_test(size=(140, 40)) as pilot:
-        await until(pilot, lambda: "merged" in row(desk, "ABC-102"))
+        await until(pilot, lambda: desk.pulls.get(merged))
         await pilot.press("c")
         assert isinstance(desk.screen, ClearPicker)
         assert [f.session.id for f in desk.screen.found] == ["bbb1", "old1", "old2"] and desk.screen.ticked == {"bbb1"}
@@ -258,3 +273,15 @@ def test_crash_is_kept_without_the_home_path(tmp_path, monkeypatch):
         written = errors.write_error(error, "1.0")
     text = written.read_text()
     assert "ValueError: broken" in text and "munkin 1.0" in text and "~/test_work.py" in text and str(errors.Path.home()) not in text
+
+
+async def test_the_whole_name_is_above_the_session(fake, desk):
+    name = "ABC-7 a name that is much too long for the list, but not for the right side"
+    fake.add("long", name, "done")
+    fake.job("long", pulls=[fake.pull(304, statusCheckRollup=[{"conclusion": "SUCCESS"}])])
+    async with desk.run_test(size=(140, 40)) as pilot:
+        await go(pilot, "long")
+        title = desk.part("#title")
+        await until(pilot, lambda: "#304" in str(title.content))
+        await pilot.pause(0.1)
+        assert "".join(part.text for part in title.render_line(0)).startswith(name)

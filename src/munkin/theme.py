@@ -3,13 +3,7 @@
 Text and background stay the terminal's own. Colour is kept for meaning: amber needs you, red failed,
 and a single accent marks what is running or can be pressed. The only filled area is the selected row.
 """
-import os
 import re
-import select
-import sys
-import termios
-import time
-import tty
 from dataclasses import dataclass, replace
 
 from rich.console import Console, ConsoleOptions, RenderResult
@@ -18,8 +12,6 @@ from rich.markdown import Markdown, TableElement
 from rich.style import Style
 from rich.syntax import SyntaxTheme
 from rich.theme import Theme
-
-REPLY_SECONDS = 0.5
 
 
 @dataclass(frozen=True)
@@ -57,26 +49,6 @@ def parse_background(reply: str) -> Palette | None:
         return None
     parts = [int(part, 16) / (16 ** len(part) - 1) for part in found.groups()]
     return replace(LIGHT if is_light(*parts) else DARK, background="#" + "".join(f"{round(part * 255):02x}" for part in parts))
-
-
-def detect_palette() -> Palette:
-    """Asks the terminal for its background colour. Must run before the app takes over the keyboard."""
-    if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        return UNKNOWN
-    keyboard = sys.stdin.fileno()
-    saved = termios.tcgetattr(keyboard)
-    reply = ""
-    try:
-        tty.setcbreak(keyboard)
-        # Every terminal answers the second question, so one that ignores the first does not cost the full wait
-        os.write(sys.stdout.fileno(), b"\x1b]11;?\x1b\\\x1b[c")
-        end = time.monotonic() + REPLY_SECONDS
-        while not re.search(r"\x1b\[\?[\d;]*c", reply) and (left := end - time.monotonic()) > 0:
-            if select.select([keyboard], [], [], left)[0]:
-                reply += os.read(keyboard, 1024).decode(errors="ignore")
-    finally:
-        termios.tcsetattr(keyboard, termios.TCSAFLUSH, saved)
-    return parse_background(reply) or UNKNOWN
 
 
 class PlainCode(SyntaxTheme):
