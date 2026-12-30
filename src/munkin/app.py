@@ -377,8 +377,8 @@ class Munkin(Rows, Stage, Arranging, Answering, Managing, App):
         """Tells the system about sessions that now need me, are done or failed, unless I am looking at them."""
         old = {s.id: s.status for s in before}
         told = (Status.WAITING, Status.MAYBE, Status.DONE, Status.FAILED)
-        news = [s for s in self.sessions if s.status in told and old.get(s.id) != s.status and s.id not in self.restored]
-        self.restored &= {s.id for s in self.sessions if s.id not in old}
+        news = [s for s in self.sessions if s.status in told and old.get(s.id) != s.status and s.session_id not in self.restored]
+        self.restored -= {s.session_id for s in self.sessions}
         looked_at = self.current_session() if self.app_focus else None
         # Marked by hand as no question
         news = [s for s in news if not (looked_at and s.id == looked_at.id) and (old.get(s.id), s.status) != (Status.MAYBE, Status.DONE)]

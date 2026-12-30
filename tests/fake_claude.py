@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import termios
+import time
 import tty
 from pathlib import Path
 
@@ -23,6 +24,8 @@ elif args[:2] == ["--bg", "--resume"]:
         sys.exit("No conversation found with that id.")
     item = {"id": args[2].removeprefix("full-"), "sessionId": args[2], "name": "back again", "state": "blocked", "cwd": os.getcwd()}
     (home / "sessions.json").write_text(json.dumps([*listed(), item]))
+    # It is in the list before the command ends
+    time.sleep(0.8)
     print(f"backgrounded\n  claude attach {item['id']}   open it")
 elif args[0] == "agents":
     print((home / "sessions.json").read_text())

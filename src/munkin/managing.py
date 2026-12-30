@@ -100,15 +100,17 @@ class Managing:
         try:
             if not folder:
                 raise ClaudeError(self.text("history.no_folder", path=past.cwd))
+            # Before the command: the list may show it before that ends
+            self.restored.add(past.session_id)
             with self.command_lock:
                 new_id = claude.resume(past.session_id, folder)
         except (ClaudeError, OSError) as error:
+            self.restored.discard(past.session_id)
             self.call_from_thread(self.notify, self.text("history.failed", reason=str(error)), severity="error", timeout=15, markup=False)
             return
         self.call_from_thread(self.came_back, new_id, past)
 
     def came_back(self, new_id: str, past: history.Past) -> None:
-        self.restored.add(new_id)
         self.wanted = new_id
         self.notify(self.text("history.done", name=past.name), timeout=5, markup=False)
         self.refresh_sessions()
