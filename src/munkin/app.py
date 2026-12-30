@@ -1,21 +1,16 @@
 """The main screen: sessions on the left, the selected one live on the right."""
 import argparse
 import os
-import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable
-from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import datetime
 from functools import partial
 from importlib.metadata import version
 from itertools import zip_longest
 from pathlib import Path
 from threading import Lock
 
-from rich.cells import cell_len
-from rich.segment import Segment
 from rich.style import Style
 from rich.table import Table
 from rich.text import Text
@@ -23,65 +18,45 @@ from textual import events, on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.strip import Strip
 from textual.timer import Timer
 from textual.widgets import ContentSwitcher, Input, OptionList, Static
 from textual.widgets.option_list import Option
 
-from . import claude, effects, history, notify, progress, pulls, tickets, zodiac
-from .claude import ClaudeError, Session, Status, find_project
+from . import answering, claude, effects, notify, pulls, zodiac
+from .answering import Answering, Pending
+from .arranging import Arranging
+from .claude import ClaudeError, Session, Status
 from .complete import Catalog
 from .config import Config, ConfigError, State, load_config
 from .copying import Selectable, copy_with_command
 from .errors import write_error
-from .folders import cut_path, short_path
-from .groups import ARCHIVED, PINNED, Group, Grouping, Label, Labels, Order, Section, make_sections, matches, move, sort_key
-from .i18n import RESTATE_PROMPT, Texts
+from .folders import short_path
+from .groups import ARCHIVED, PINNED, Group, Grouping, Labels, Order, Section, make_sections, matches, sort_key
+from .i18n import Texts
 from .keys import fix_key_names
 from .lookup import Lookup
-from .new_session import Draft, NewSession
-from .parts import MARKER, ON_CLICK, styled
-from .progress import FINISHED, Progress
-from .pulls import MARKS, OVER, Pull, PullState
+from .managing import Managing
+from .parts import ON_CLICK, styled
+from .pulls import OVER, Pull
+from .rows import Rows
+from .session_list import LIST_WIDTH, SPINNER_SECONDS, STATUS_ICON, SessionList
+from .stage import ANSWERED, LONG_WAIT_SECONDS, Stage
 from .terminal import Terminal
 from .theme import PALETTES, Message, Palette, PlainCode, detect_palette, markdown_theme
-from .tickets import Ticket, TicketError
-from .windows import Choice, ClearPicker, Dialog, EffectPicker, Picker
+from .tickets import Ticket
+from .windows import Choice, Dialog, Picker
 
 REFRESH_SECONDS = 3
-# Time to change your mind after pressing a number
-UNDO_SECONDS = 4
-# A second Ctrl+X within this time deletes, as in Claude's own view
-DELETE_SECONDS = 2
-# Names listed before a whole group is deleted
-MAX_NAMES = 10
-# Folders offered for a new session
-MAX_FOLDERS = 8
 # Moving quickly through the list should not attach to every session on the way
 ATTACH_DELAY = 0.25
 # Views kept open, so going back to a session is instant and a draft in its input survives
 MAX_TERMINALS = 4
-LIST_WIDTH = 56
 # How long an answer about a pull request or a ticket is good for
 PULL_SECONDS = 180
 TICKET_SECONDS = 600
-# A new name takes a moment to arrive in the list
-RENAME_SECONDS = 20
 # The oldest Claude Code this was used with
 TESTED_VERSION = (2, 1, 358)
-# In a lower window the list needs the rows more than the animal does
-ANIMAL_MIN_HEIGHT = 32
-# The effects are wider than the animal alone; the counts stand beside them
-EFFECT_MIN_WIDTH = 100
-# From here on the messenger comes instead of the animal
-LONG_WAIT_SECONDS = 3600
-# What a session looks like after its question was answered
-ANSWERED = (Status.WORKING, Status.DONE, Status.FAILED)
-# Without padding, scrollbar and a gap before it
-ROW_WIDTH = LIST_WIDTH - 4
 
-STATUS_ICON = {Status.WAITING: "●", Status.MAYBE: "○", Status.WORKING: "✽", Status.FAILED: "✗",
-               Status.DONE: "✓", Status.STOPPED: "∙"}
 
 # In the same groups and order as docs/keys.md
 HELP_KEYS = {
@@ -102,87 +77,17 @@ HELP_COLUMNS = (("help.move", "help.waiting", "help.other"), ("help.arrange", "h
 KEY_NAMES = {"→": "right", "←": "left", "Ctrl+Z": "ctrl+z", "Ctrl+X": "ctrl+x", "Ctrl+R": "ctrl+r", "Ctrl+T": "ctrl+t", "Esc": "escape",
              "Ctrl+\\": "ctrl+backslash", "Tab": "tab", "Space": "space", "/": "slash", "?": "question_mark"}
 
-# Marks the icon of a session that is working
-SPINNER = "spinner"
-SPINNER_FRAMES = "·✢✶✻✽✻✶✢"
-SPINNER_SECONDS = 0.15
 
 
 FILTER = "filter"
 PREVIEW = "preview"
 
 
-def spread(left: Text, right: Text) -> Text:
-    """One line with `right` against the right edge; `left` is cut if there is no room."""
-    left.truncate(ROW_WIDTH - cell_len(right.plain) - 1, overflow="ellipsis", pad=True)
-    return Text.assemble(left, " ", right)
-
-
 class SelectableText(Selectable, Static):
     pass
 
 
-@dataclass
-class Pending:
-    """A number that was pressed but not sent yet."""
-    session: Session
-    number: int
-    timer: Timer
-
-
-class SessionList(OptionList):
-    # Bound here because OptionList scrolls sideways on the arrow, and the screen moves focus on Tab, before the app sees them
-    BINDINGS = [Binding("right", "app.enter_session"), Binding("space", "app.fold"), Binding("tab", "app.next_waiting"),
-                Binding("ctrl+x", "app.stop_or_delete"), Binding("shift+up", "app.place(-1)"), Binding("shift+down", "app.place(1)")]
-
-    frame = 0
-
-    def spin(self) -> None:
-        self.frame += 1
-        first = self.scroll_offset.y
-        for y in range(first, min(first + self.size.height, self.option_count)):
-            prompt = self.get_option_at_index(y).prompt
-            if isinstance(prompt, Text) and any(isinstance(s.style, Style) and s.style.meta.get(SPINNER) for s in prompt.spans):
-                self.refresh_line(y)
-
-    def on_click(self, event: events.Click) -> None:
-        """One click looks at a session, two open it. OptionList would open, and so start, it on the first."""
-        event.prevent_default()
-        index = event.style.meta.get("option")
-        if index is None or self.get_option_at_index(index).disabled:
-            return
-        self.highlighted = index
-        if event.style.meta.get(ON_CLICK):
-            # The app does what the text says, but only once
-            if event.chain > 1:
-                event.stop()
-        elif event.chain == 2 or self.app.current_header():
-            self.action_select()
-
-    def render_line(self, y: int) -> Strip:
-        """Marks the selected row. With terminal colours, Textual drops the highlight set in CSS."""
-        strip = super().render_line(y)
-        if any(part.style and part.style.meta.get(SPINNER) for part in strip):
-            icon = SPINNER_FRAMES[self.frame % len(SPINNER_FRAMES)]
-            strip = Strip([Segment(icon, p.style) if p.style and p.style.meta.get(SPINNER) else p for p in strip], strip.cell_length)
-        # Every option is exactly one line high
-        if self.highlighted is None or y + self.scroll_offset.y != self.highlighted:
-            return strip
-        palette = self.app.palette
-        background = palette.selected if self.has_focus else palette.selected_elsewhere
-        style = Style(bgcolor=background or None, bold=self.has_focus or None)
-        marker = Segment(MARKER, Style(color=palette.accent) + style)
-        parts = [Segment(part.text, (part.style or Style()) + style) for part in strip.crop(1)]
-        return Strip([marker, *parts], strip.cell_length)
-
-    def on_focus(self) -> None:
-        self.refresh()
-
-    def on_blur(self) -> None:
-        self.refresh()
-
-
-class Munkin(App):
+class Munkin(Rows, Stage, Arranging, Answering, Managing, App):
     CSS = f"""
     Screen, #list, #line {{ background: ansi_default; color: ansi_default; }}
     #head {{ height: 2; }}
@@ -335,90 +240,6 @@ class Munkin(App):
 
     # ---- the stage at the top left ----
 
-    @property
-    def has_stage(self) -> bool:
-        """There is room for the effects, not only for the animal."""
-        return self.config.animal and self.size.height >= ANIMAL_MIN_HEIGHT and self.size.width >= EFFECT_MIN_WIDTH
-
-    def place_stage(self) -> None:
-        head = self.screen_stack[0].query_one("#head")
-        head.set_class(self.config.animal and self.size.height >= ANIMAL_MIN_HEIGHT, "animal")
-        self.draw_stage()
-
-    @property
-    def animal(self) -> str:
-        return self.state.animal if self.state.animal in zodiac.NAMES else zodiac.animal_of(date.today())
-
-    @property
-    def nudge_words(self) -> tuple[str, str]:
-        waiting = sum(s.needs_me and not self.is_archived(s) for s in self.sessions)
-        return self.text("nudge.count", n=waiting), self.text("nudge.call")
-
-    def draw_stage(self) -> None:
-        if self.has_stage:
-            words = self.nudge_words
-            picture, width = self.player.draw(self.animal, words, self.palette), self.player.width(self.animal, words)
-        else:
-            width = zodiac.WIDTH
-            picture = zodiac.draw(self.animal, self.player.mood, self.player.clock, self.palette.background, self.palette.wait)
-        # Many steps look like the one before
-        if picture != self.stage_shown:
-            self.stage_shown = picture
-            self.part("#animal").update(picture)
-            self.part("#animal").styles.width = width + 1
-
-    def play(self) -> None:
-        head = self.screen_stack[0].query("#head")
-        if head and head.first().display and head.first().has_class("animal"):
-            self.player.tick()
-            self.draw_stage()
-
-    def follow_sessions(self, before: list[Session]) -> None:
-        """Tells the stage what came, went, and waits. `before` is empty the first time, when nothing is new."""
-        known, old = {s.id for s in self.sessions}, {s.id for s in before}
-        for session in before:
-            if session.id not in known:
-                self.player.deleted(session.name)
-        for session in self.sessions if before else ():
-            if session.id not in old:
-                self.player.created(session.name)
-        if self.player.gone != self.state.gone:
-            self.state.gone = [*self.player.gone]
-            self.state.save()
-
-    def action_choose_effect(self) -> None:
-        if not self.config.animal:
-            self.notify(self.text("animal.off"))
-        elif not self.has_stage:
-            self.notify(self.text("effect.no_room", n=ANIMAL_MIN_HEIGHT, columns=EFFECT_MIN_WIDTH))
-        else:
-            self.push_screen(EffectPicker(self.player.choice, self.animal), self.effect_chosen)
-
-    def effect_chosen(self, chosen: tuple[str, str] | None) -> None:
-        if chosen:
-            effect, animal = chosen
-            if effect != self.player.choice:
-                self.player.choose(effect)
-            if animal != self.animal:
-                self.state.animal = animal
-            self.state.effect = effect
-            self.state.save()
-            self.place_stage()
-
-    def action_choose_animal(self) -> None:
-        if self.has_stage:
-            # Straight to where there is one
-            choice = self.player.choice if self.player.showing in effects.WITH_ANIMAL else "off"
-            self.push_screen(EffectPicker(choice, self.animal), self.effect_chosen)
-        elif self.screen_stack[0].query_one("#head").has_class("animal"):
-            self.state.animal = zodiac.NAMES[(zodiac.NAMES.index(self.animal) + 1) % len(zodiac.NAMES)]
-            self.state.save()
-            self.draw_stage()
-        elif self.config.animal:
-            self.notify(self.text("animal.no_room", n=ANIMAL_MIN_HEIGHT))
-        else:
-            self.notify(self.text("animal.off"))
-
     @on(events.Click, "#animal")
     def stage_clicked(self) -> None:
         if self.has_stage:
@@ -542,103 +363,6 @@ class Munkin(App):
                     return header
         return None
 
-    # ---- list ----
-
-    def age(self, since: datetime | None) -> str:
-        if not since:
-            return ""
-        minutes = int((datetime.now().astimezone() - since).total_seconds() // 60)
-        if minutes < 1:
-            return self.text("age.now")
-        if minutes < 60:
-            return self.text("age.minutes", n=minutes)
-        return self.text("age.hours", n=minutes // 60) if minutes < 24 * 60 else self.text("age.days", n=minutes // 1440)
-
-    def session_line(self, session: Session, indent: int, group: str = "") -> Text:
-        # The header already shows what groups it, if that is in the name
-        found = self.labels.found_in_name(session)
-        is_shown = group and found.key == group.upper()
-        name = re.sub(re.escape(found.name), "", session.name, count=1, flags=re.I).strip(" -:：·") if is_shown else ""
-        name = name or session.name
-        style = self.status_style[session.status]
-        left = Text(" " * indent)
-        left.append(STATUS_ICON[session.status], style=Style(color=style, meta={SPINNER: session.status == Status.WORKING})).append(" ")
-        left.append(name, style="" if session.needs_me or session.status == Status.WORKING else self.palette.muted)
-        # Inside a group its header says how the work stands
-        how = self.progress_of([session])
-        right = self.facts(how, 1) if not is_shown else self.pull_fact(how)
-        if right:
-            right.append("  ")
-        if how.still and not is_shown:
-            style = self.palette.urgent
-        return spread(left, right.append(f"{self.text(f'status.{session.status}')} {self.age(session.since)}".strip(), style=style))
-
-    # ---- how the work stands ----
-
-    def ticket_name(self, session: Session) -> str:
-        name = self.labels.of(session).name
-        return name if self.config.ticket_command and not name.startswith("-") and self.config.ticket_pattern.fullmatch(name) else ""
-
-    def ticket_of(self, session: Session) -> Ticket | None:
-        return self.tickets.get(self.ticket_name(session))
-
-    def progress_of(self, sessions: list[Session]) -> Progress:
-        shown = [s for s in sessions if not self.is_archived(s)]
-        return progress.measure(shown, self.ticket_of(shown[0]) if shown else None, self.pulls.get, datetime.now().astimezone())
-
-    def pull_fact(self, how: Progress) -> Text:
-        fact, state = Text(), how.pull_state
-        if state is None:
-            return fact
-        if len(how.links) == 1:
-            words = pulls.number(how.links[0]) + (MARKS[state] if state in MARKS else f" {self.text(f'pull.{state}')}")
-        else:
-            words = self.text("pull.all_merged") if state == PullState.MERGED else self.text("pull.count", n=len(how.links))
-        colour = {PullState.FAILED: self.palette.urgent, PullState.READY: self.palette.accent}.get(state, self.palette.muted)
-        return fact.append(words, style=Style(color=colour, meta={ON_CLICK: "app.open_pull"}))
-
-    def facts(self, how: Progress, room: int = 100) -> Text:
-        """How a piece of work stands. What does not fit goes, the least important first. `room` 1 is for a row of its own."""
-        found = []
-        if how.due_in is not None:
-            days = how.due_in
-            key = "due.over" if days < 0 else f"due.{days}" if days < 2 else "due.days"
-            found.append(styled(self.text(key, n=abs(days)), self.palette.urgent))
-        if how.still and room > 1:
-            found.append(styled(self.text("still", n=how.still), self.palette.urgent))
-        if pull := self.pull_fact(how):
-            found.append(pull)
-        if room > 1 and how.ticket and how.ticket.status:
-            style = self.palette.muted if how.ticket.closed else self.palette.accent
-            # What matters first when there is no room, but read first
-            if sum(cell_len(f.plain) + 2 for f in found) + cell_len(how.ticket.status) <= room:
-                found.insert(0, styled(how.ticket.status, style))
-        while room > 1 and found and sum(cell_len(f.plain) + 2 for f in found) - 2 > room:
-            found.pop()
-        return Text("  ").join(found)
-
-    @work(thread=True)
-    def look_up(self, links: list[str], names: list[str]) -> None:
-        # The list is there long before the first answer
-        changed = [self.pulls.refresh(links), self.tickets.refresh(names)]
-        if any(changed):
-            self.call_from_thread(self.looked_up)
-
-    def looked_up(self) -> None:
-        if self.is_drawn:
-            self.reload()
-
-    def fetch_ticket(self, name: str) -> Ticket | None:
-        try:
-            return tickets.fetch(self.config.ticket_command, name)
-        except TicketError as error:
-            if not self.ticket_error:
-                # Once is enough to know that the command does not work
-                self.ticket_error = str(error)
-                self.call_from_thread(self.notify, self.text("ticket.failed", name=name, reason=str(error)), severity="warning",
-                                      timeout=15, markup=False)
-            return None
-
     # ---- news ----
 
     def tell_news(self, before: list[Session]) -> None:
@@ -678,35 +402,7 @@ class Munkin(App):
             tested = ".".join(map(str, TESTED_VERSION))
             self.call_from_thread(self.notify, self.text("version.old", found=found, tested=tested), severity="warning", timeout=10)
 
-    def header_line(self, header: Section | Group) -> Text:
-        waiting = sum(s.needs_me for s in header.sessions)
-        working = sum(s.status is Status.WORKING for s in header.sessions)
-        is_section, folded = isinstance(header, Section), self.is_folded(header)
-        # A status names itself, and the rows of an open section show who is waiting
-        shows_state = header.kind in (Grouping.PROJECT, Grouping.GROUP, PINNED) and folded if is_section else True
-        if waiting and shows_state:
-            right = Text(self.text("group.waiting", n=waiting), style=self.palette.wait)
-        elif working and shows_state:
-            # Why a group is above finished sessions, also when it is folded
-            right = Text(self.text("top.working", n=working), style=self.palette.accent)
-        elif is_section and header.kind in (Grouping.PROJECT, PINNED) and not folded:
-            right = Text()
-        else:
-            right = Text(self.text("group.count", n=len(header.sessions)), style=self.palette.muted)
-        arrow = "▸ " if folded else "▾ "
-        title = self.header_title(header)
-        if is_section:
-            title = cut_path(title, ROW_WIDTH - 4 - cell_len(right.plain))
-            left = styled(f" {arrow}", self.palette.muted).append(title, style="bold")
-            if header.kind in (Grouping.PROJECT, ARCHIVED):
-                left.stylize(self.palette.muted)
-        else:
-            left = styled(f"   {arrow}", self.palette.muted).append(title, style="bold")
-        if header.name:
-            room = ROW_WIDTH - cell_len(left.plain) - cell_len(right.plain) - 4
-            if room > 1 and (facts := self.facts(self.progress_of(header.sessions), room)):
-                left.append("  ").append(facts)
-        return spread(left, right)
+    # ---- list ----
 
     def options(self) -> list[Option]:
         options: list[Option] = []
@@ -917,7 +613,7 @@ class Munkin(App):
             line = Text(self.text("armed", name=self.armed.name) + "   ", style=self.palette.urgent)
             line.append(keys(("Esc", "key.keep")))
         elif self.pending:
-            line = Text(self.text("pending", n=self.pending.number, name=self.pending.session.name, seconds=UNDO_SECONDS) + "   ")
+            line = Text(self.text("pending", n=self.pending.number, name=self.pending.session.name, seconds=answering.UNDO_SECONDS) + "   ")
             line.append(keys(("u", "key.undo"), ("Tab", "key.next")))
         elif session and session.needs_me:
             pairs = [("→", "key.open"), ("Tab", "key.next"), ("m", "key.restate")]
@@ -996,150 +692,6 @@ class Munkin(App):
             self.action_enter_session()
             self.set_full(True)
 
-    # ---- folding and grouping ----
-
-    def action_fold(self) -> None:
-        if header := self.current_header():
-            self.set_folded(header, not self.is_folded(header))
-            self.state.save()
-            self.reload()
-
-    def action_fold_all(self) -> None:
-        """First folds the groups, then everything, then opens it all again."""
-        sections = [section for section in self.sections() if section.kind != ARCHIVED]
-        groups = [g for s in sections for g in s.groups if g.name]
-        # Folded away with its row, the selection would jump; its header takes over
-        session, header = self.current_session(), None
-        if any(not self.is_folded(g) and not self.is_folded(s) for s in sections for g in s.groups if g.name):
-            header = next((g for g in groups if session in g.sessions), None)
-            for group in groups:
-                self.set_folded(group, True)
-        elif any(not self.is_folded(s) for s in sections):
-            header = next((s for s in sections if session in s.sessions or self.selected_id() in [g.id for g in s.groups]), None)
-            for section in sections:
-                self.set_folded(section, True)
-        else:
-            for one in (*sections, *groups):
-                self.set_folded(one, False)
-        self.state.save()
-        self.reload()
-        if header:
-            self.select(header.id)
-
-    def action_sort_by(self) -> None:
-        self.order = self.order.next
-        if self.order == Order.MANUAL and not self.state.places:
-            # Nothing was moved yet
-            self.order = self.order.next
-        self.state.order = str(self.order)
-        self.state.save()
-        self.reload()
-
-    def action_group_by(self) -> None:
-        self.grouping = self.grouping.next
-        self.state.grouping = str(self.grouping)
-        self.state.save()
-        selected = self.current_session()
-        if selected:
-            # Stay on the same session
-            self.show_session(selected)
-        self.reload()
-
-    def action_move_to_group(self) -> None:
-        """Puts the selected session into a group, or renames the group whose header is selected."""
-        if session := self.current_session():
-            title = self.text("group.title", name=session.name)
-            self.push_screen(Picker(title, "", partial(self.group_choices, session)), partial(self.group_chosen, [session]))
-            return
-        header = self.current_header()
-        is_group = isinstance(header, Group) or header is not None and header.kind == Grouping.GROUP and bool(header.name)
-        if not is_group:
-            self.notify(self.text("group.select"), severity="warning")
-            return
-        if not all(self.labels.of(s).manual for s in header.sessions):
-            self.notify(self.text("group.automatic"), severity="warning")
-            return
-        # Also those a filter or the archive hides
-        project = header.project
-        members = [s for s in self.sessions if project in ("", s.project) and self.labels.of(s).key == header.name.upper()]
-        self.push_screen(Picker(self.text("group.rename_title", name=header.name), header.name, partial(self.rename_choices, header.name)),
-                         partial(self.group_chosen, members))
-
-    def group_choices(self, session: Session, typed: str) -> list[Choice]:
-        now, members = self.labels.of(session), {}
-        for other in self.sessions:
-            if other.project == session.project and (key := self.labels.of(other).key) and key != now.key:
-                members.setdefault(key, []).append(other)
-        names = {key: min(self.labels.of(s).name for s in found) for key, found in members.items()}
-        choices = [Choice(names[key], names[key], self.text("group.count", n=len(members[key])))
-                   for key in sorted(members) if typed.upper() in key]
-        # The one that was typed in full comes first
-        choices.sort(key=lambda c: c.name.upper() != typed.upper())
-        if typed and typed.upper() not in {*members, now.key}:
-            choices.append(Choice(self.text("group.new", name=typed), typed))
-        if now.manual and not typed:
-            choices.append(Choice(self.text("group.take_out", name=now.name)))
-        return choices
-
-    def rename_choices(self, old: str, typed: str) -> list[Choice]:
-        if typed and typed != old:
-            return [Choice(self.text("group.rename", old=old, new=typed), typed)]
-        # Not the first, so that Enter alone changes nothing
-        return [Choice(self.text("group.keep"), old), Choice(self.text("group.dissolve"), hint=self.text("group.dissolve_hint"))]
-
-    def group_chosen(self, sessions: list[Session], choice: Choice | None) -> None:
-        if not choice:
-            return
-        for session in sessions:
-            self.labels.put(session, choice.name)
-        self.state.save()
-        kept = self.current_session()
-        self.show_session(sessions[0])
-        self.reload()
-        if not kept:
-            # The header has a new name
-            header = next((h for section in self.sections() for h in (*section.groups, section)
-                           if sessions[0] in h.sessions and h.name), None)
-            self.select(header.id if header else sessions[0].id)
-
-    def show_session(self, session: Session) -> None:
-        """Unfolds what is around it."""
-        for section in self.sections():
-            for header in (section, *section.groups):
-                if session in header.sessions:
-                    self.set_folded(header, False)
-
-    def action_place(self, step: int) -> None:
-        """Moves the selected session or group up or down."""
-        if self.query_text:
-            self.notify(self.text("place.filter"), severity="warning")
-            return
-        selected = self.selected_id()
-        if isinstance(self.current_header(), Section):
-            self.notify(self.text("place.section"), severity="warning")
-        elif places := move(self.sections(), selected, step):
-            if self.order != Order.MANUAL:
-                self.notify(self.text("place.done"), timeout=4)
-            self.order, self.state.places = Order.MANUAL, places
-            self.state.order = str(self.order)
-            self.state.save()
-            self.reload()
-            self.select(selected)
-
-    def action_pin(self) -> None:
-        session = self.current_session()
-        if not session:
-            self.notify(self.text("pin.select"), severity="warning")
-            return
-        known = {s.id for s in self.sessions}
-        pinned = [i for i in self.state.pinned if i in known]
-        self.state.pinned = [i for i in pinned if i != session.id] if session.id in pinned else [session.id, *pinned]
-        # One out of sight is not at the top
-        self.state.archived.pop(session.id, None)
-        self.state.save()
-        self.show_session(session)
-        self.reload()
-
     # ---- pull requests ----
 
     def action_open_pull(self) -> None:
@@ -1163,338 +715,6 @@ class Munkin(App):
     def pull_chosen(self, choice: Choice | None) -> None:
         if choice:
             self.open_url(choice.name)
-
-    # ---- answering ----
-
-    def action_answer(self, number: int) -> None:
-        session = self.current_session()
-        if not session or session.status != Status.WAITING:
-            return
-        if session.waiting_for != claude.QUESTION_DIALOG:
-            # A number typed into a permission prompt could approve it by accident
-            is_permission = bool(session.waiting_for)
-            self.notify(self.text("answer.permission" if is_permission else "answer.not_menu"), severity="warning")
-            return
-        self.finish_pending()
-        self.open_terminal(session)
-        self.pending = Pending(session, number, self.set_timer(UNDO_SECONDS, self.finish_pending))
-        self.go_next_waiting()
-        self.draw()
-
-    def finish_pending(self) -> None:
-        if not self.pending:
-            return
-        pending, self.pending = self.pending, None
-        pending.timer.stop()
-        self.deliver(pending)
-        self.draw()
-
-    @work
-    async def deliver(self, pending: Pending) -> None:
-        """Sends the number only if the session still waits on a question, not on an approval that came up since."""
-        transcripts, dismissed = self.transcripts, dict(self.state.dismissed)
-        try:
-            latest = await self.run_worker(lambda: claude.list_sessions(transcripts, dismissed), thread=True).wait()
-        except Exception as error:
-            self.notify(str(error), severity="error")
-            return
-        now = next((s for s in latest if s.id == pending.session.id), None)
-        terminal = self.terminals.get(pending.session.id)
-        same = now and now.waiting_for == claude.QUESTION_DIALOG and now.message.id == pending.session.message.id
-        if not same or not terminal:
-            self.notify(self.text("pending.changed", name=pending.session.name), severity="warning")
-            return
-        terminal.write(str(pending.number))
-        self.refresh_sessions()
-
-    def action_undo(self) -> None:
-        if self.pending:
-            pending, self.pending = self.pending, None
-            pending.timer.stop()
-            self.select(pending.session.id)
-            self.draw()
-            self.notify(self.text("pending.cancelled"))
-        elif self.last_archived:
-            for session_id in self.last_archived:
-                self.state.archived.pop(session_id, None)
-            self.state.save()
-            self.reload()
-            self.select(self.last_archived[0])
-            self.last_archived = []
-
-    def action_restate(self) -> None:
-        session = self.current_session()
-        if not session:
-            return
-        if session.waiting_for:
-            self.notify(self.text("restate.dialog"), severity="warning")
-        elif session.status == Status.WORKING:
-            self.notify(self.text("restate.busy"), severity="warning")
-        else:
-            self.send(session, self.config.restate_prompt or RESTATE_PROMPT[self.text.language])
-
-    @work
-    async def send(self, session: Session, message: str) -> None:
-        await self.deliver_text(session, message)
-
-    async def deliver_text(self, session: Session, message: str) -> bool:
-        sent = await self.open_terminal(session).send_message(message)
-        if not sent:
-            self.notify(self.text("send.draft"), severity="warning")
-        return sent
-
-    def action_dismiss(self) -> None:
-        session = self.current_session()
-        if session and session.status == Status.MAYBE:
-            self.state.dismissed[session.id] = session.message.id
-            self.state.save()
-            session.status = Status.DONE
-            self.reload()
-
-    # ---- managing ----
-
-    def action_rename(self) -> None:
-        session = self.current_session()
-        if not session:
-            # The name of a group is changed where it was given
-            self.action_move_to_group()
-        elif session.waiting_for:
-            self.notify(self.text("rename.dialog"), severity="warning")
-        else:
-            def choices(typed: str) -> list[Choice]:
-                if not typed or typed == session.name:
-                    return [Choice(self.text("group.keep"))]
-                return [Choice(self.text("group.rename", old=session.name, new=typed), typed)]
-            self.push_screen(Picker(self.text("rename.title"), session.name, choices, self.text("rename.placeholder")),
-                             partial(self.rename_chosen, session))
-
-    @work
-    async def rename_chosen(self, session: Session, choice: Choice | None) -> None:
-        if not choice or not choice.name:
-            return
-        if await self.deliver_text(session, f"/rename {choice.name}"):
-            self.renamed[session.id] = session.name, choice.name, datetime.now()
-            self.keep_new_names(self.sessions)
-            self.reload()
-
-    def keep_new_names(self, sessions: list[Session]) -> None:
-        for session in sessions:
-            old, new, since = self.renamed.get(session.id, ("", "", datetime.now()))
-            if session.name == old and (datetime.now() - since).total_seconds() < RENAME_SECONDS:
-                session.name = new
-            elif session.name != new:
-                self.renamed.pop(session.id, None)
-
-    @work(thread=True, exclusive=True, group="history")
-    def action_history(self) -> None:
-        try:
-            found = history.list_past()
-        except (ClaudeError, OSError, ValueError) as error:
-            self.call_from_thread(self.notify, str(error), severity="error", markup=False)
-            return
-        self.call_from_thread(self.show_history, found)
-
-    def show_history(self, found: list[history.Past]) -> None:
-        if len(self.screen_stack) > 1:
-            # Another window was opened while the files were read
-            return
-        if not found:
-            self.notify(self.text("history.none"))
-            return
-        by_id = {past.session_id: past for past in found}
-
-        def choices(typed: str) -> list[Choice]:
-            words = typed.lower().split()
-            fitting = [p for p in found if all(w in f"{p.name} {self.group_of_past(p)} {p.project}".lower() for w in words)]
-            return [Choice(p.name, p.session_id, f"{short_path(p.project)}   {self.text('history.ago', age=self.age(p.since))}")
-                    for p in fitting]
-
-        def chosen(choice: Choice | None) -> None:
-            if choice:
-                self.restore(by_id[choice.name])
-        self.push_screen(Picker(self.text("history.title", n=len(found)), "", choices, self.text("history.search")), chosen)
-
-    def group_of_past(self, past: history.Past) -> str:
-        return self.state.groups.get(past.session_id, "")
-
-    @work(thread=True)
-    def restore(self, past: history.Past) -> None:
-        # The folder may be gone, as a worktree is once its session was deleted
-        folder = next((place for place in (past.cwd, past.project) if os.path.isdir(place)), "")
-        try:
-            if not folder:
-                raise ClaudeError(self.text("history.no_folder", path=past.cwd))
-            with self.command_lock:
-                new_id = claude.resume(past.session_id, folder)
-        except (ClaudeError, OSError) as error:
-            self.call_from_thread(self.notify, self.text("history.failed", reason=str(error)), severity="error", timeout=15, markup=False)
-            return
-        self.call_from_thread(self.came_back, new_id, past)
-
-    def came_back(self, new_id: str, past: history.Past) -> None:
-        self.restored.add(new_id)
-        self.wanted = new_id
-        self.notify(self.text("history.done", name=past.name), timeout=5, markup=False)
-        self.refresh_sessions()
-
-    def action_clear(self) -> None:
-        found = progress.leftovers(self.sessions, self.ticket_of, self.pulls.get, datetime.now().astimezone(), set(self.state.pinned))
-        if not found:
-            self.notify(self.text("clear.none"))
-            return
-
-        def chosen(ids: list[str] | None) -> None:
-            # Some may have started again while the window was open
-            self.delete([s for s in self.sessions if s.id in (ids or ()) and s.status in FINISHED])
-        self.push_screen(ClearPicker(found), chosen)
-
-    @work(thread=True)
-    def run_command(self, command: Callable[..., None], *args: str) -> None:
-        try:
-            with self.command_lock:
-                command(*args)
-        except (ClaudeError, OSError) as error:
-            # Claude Code explains why it refused, for example unpushed work
-            self.call_from_thread(self.notify, str(error), severity="error", timeout=15, markup=False)
-        self.call_from_thread(self.refresh_sessions)
-
-    def action_stop(self) -> None:
-        if session := self.current_session():
-            self.drop_terminal(session.id)
-            self.run_command(claude.stop, session.id)
-
-    def action_archive(self) -> None:
-        """Puts sessions out of sight without stopping or deleting them, or takes one out again."""
-        session, header = self.current_session(), self.current_header()
-        if session and self.is_archived(session):
-            del self.state.archived[session.id]
-            self.state.save()
-            self.notify(self.text("archive.back", name=session.name), timeout=3, markup=False)
-            self.reload()
-            return
-        if header and header.id == f"{ARCHIVED}:":
-            return
-        # A group only loses what is finished; one session is the user's own call
-        chosen = [session] if session else [s for s in header.sessions if s.status in FINISHED] if header else []
-        if not chosen:
-            self.notify(self.text("archive.none"), severity="warning")
-            return
-        kept = len(header.sessions) - len(chosen) if header else 0
-        known = {s.id for s in self.sessions}
-        before = {i: look for i, look in self.state.archived.items() if i in known}
-        self.state.archived = before | {s.id: self.look(s) for s in chosen}
-        self.last_archived = [s.id for s in chosen]
-        self.state.save()
-        self.notify(self.text("archive.done", n=len(chosen)) + (self.text("archive.kept", n=kept) if kept else ""), timeout=5)
-        self.reload()
-
-    def action_stop_or_delete(self) -> None:
-        """Ctrl+X as in Claude's own view: stop, and delete when pressed again. On a header: delete all of it."""
-        if armed := self.armed:
-            self.disarm()
-            self.delete([armed])
-        elif session := self.current_session():
-            self.armed = session
-            self.armed_timer = self.set_timer(DELETE_SECONDS, self.disarm)
-            if session.live:
-                self.action_stop()
-            self.draw_keys()
-        else:
-            self.action_remove()
-
-    def disarm(self) -> None:
-        if self.armed:
-            self.armed = None
-            self.armed_timer.stop()
-            self.draw_keys()
-
-    def delete(self, sessions: list[Session]) -> None:
-        for session in sessions:
-            self.drop_terminal(session.id)
-            self.run_command(claude.remove, session.id)
-        if sessions:
-            self.notify(self.text("remove.done", n=len(sessions)), timeout=5)
-
-    def action_remove(self) -> None:
-        self.disarm()
-        session, header = self.current_session(), self.current_header()
-        if session:
-            sessions, title, body = [session], self.text("remove.title", name=session.name), Text()
-        elif header:
-            sessions = header.sessions
-            title = self.text("remove.group", name=self.header_title(header), n=len(sessions))
-            body = Text("\n".join(f"{STATUS_ICON[s.status]} {s.name}" for s in sessions[:MAX_NAMES]) + "\n")
-            if len(sessions) > MAX_NAMES:
-                body.append(self.text("remove.more", n=len(sessions) - MAX_NAMES) + "\n")
-            if active := sum(s.needs_me or s.status == Status.WORKING for s in sessions):
-                body.append(self.text("remove.active", n=active) + "\n", style=self.palette.urgent)
-            body.append("\n")
-        else:
-            return
-
-        def done(confirmed: bool | None) -> None:
-            if confirmed:
-                self.delete(sessions)
-        self.push_screen(Dialog(title, body.append(self.text("remove.body")), self.text("confirm")), done)
-
-    def action_new(self) -> None:
-        header = self.current_header()
-        session = self.current_session() or (header.sessions[0] if header else None)
-        # Above several groups, only the header of one says which is meant
-        is_section = isinstance(header, Section) and header.kind != Grouping.GROUP
-        group = self.labels.of(session) if session and not is_section else Label()
-        places = [session.project, session.cwd] if is_section and session else [session.cwd, session.project] if session else []
-        # A worktree may be gone
-        folder = next((place for place in places if os.path.isdir(place)), os.getcwd())
-        home = find_project(folder)
-
-        def group_in(where: str) -> Label:
-            """Another project has its own groups; only a list by group shows them as one."""
-            is_shared = self.grouping == Grouping.GROUP and not group.is_local
-            return group if is_shared or find_project(where) == home else Label()
-
-        def title(where: str) -> str:
-            found = group_in(where)
-            return self.text("new.group", name=found.name) if found.manual else ""
-
-        # A name found in names is written into the new one too, so that others see it
-        prefix = f"{group.name} " if group.name and not group.manual else ""
-        draft = Draft(self.unsent or prefix, folder)
-
-        def closed(is_start: bool | None) -> None:
-            if is_start:
-                self.unsent = ""
-                self.start_session(draft, group_in(draft.folder))
-            else:
-                self.unsent = draft.prompt if draft.prompt.strip() != prefix.strip() else ""
-        self.push_screen(NewSession(draft, self.known_folders(folder), title), closed)
-
-    def known_folders(self, first: str) -> list[str]:
-        """Where sessions run or were started before, the latest first."""
-        latest = sorted(self.sessions, key=lambda s: s.since.timestamp() if s.since else 0, reverse=True)
-        found = [first, *self.state.folders, *(place for s in latest for place in (s.project, s.cwd))]
-        return [place for place in dict.fromkeys(found) if os.path.isdir(place)][:MAX_FOLDERS]
-
-    @work(thread=True)
-    def start_session(self, draft: Draft, group: Label) -> None:
-        try:
-            new_id = claude.start(draft.prompt.strip(), draft.folder, draft.model, draft.permission, draft.agent)
-        except (ClaudeError, OSError) as error:
-            self.call_from_thread(self.start_failed, draft, str(error))
-            return
-        self.call_from_thread(self.started, new_id, draft, group.name)
-        self.call_from_thread(self.refresh_sessions)
-
-    def start_failed(self, draft: Draft, reason: str) -> None:
-        # Pressing the key again brings the text back
-        self.unsent = self.unsent or draft.prompt
-        self.notify(self.text("new.failed", reason=reason), severity="error", timeout=15, markup=False)
-
-    def started(self, new_id: str, draft: Draft, group: str) -> None:
-        self.state.folders = [draft.folder, *(f for f in self.state.folders if f != draft.folder)][:MAX_FOLDERS]
-        if new_id and group:
-            self.labels.put(Session(new_id, "", claude.name_of(draft.prompt.strip()), "", Status.WORKING), group)
-        self.state.save()
 
     def action_filter(self) -> None:
         self.open_input(FILTER, self.text("input.filter"), self.query_text)

@@ -9,9 +9,8 @@ from textual import events
 from textual._xterm_parser import XTermParser
 
 from munkin import app, config, effects, i18n, theme, zodiac
-from munkin.app import cut_path
 from munkin.claude import ClaudeError, Message, Session, Status, Transcripts, find_project, list_sessions, name_of, remove, start
-from munkin.folders import full_path, short_path, suggest
+from munkin.folders import cut_path, full_path, short_path, suggest
 from munkin.groups import Grouping, Labels, Order, group_sessions, make_sections, matches
 from munkin.keys import encode_key, fix_key_names
 from munkin.terminal import color

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from munkin import app, claude, config, errors, theme
+from munkin import answering, app, claude, config, errors, theme
 
 PROD, SITE = "/work/shop", "/work/site"
 ASK = "Two ways to do it.\n\nShould I open a separate ticket?"
@@ -89,7 +89,7 @@ def fake(tmp_path, monkeypatch):
     monkeypatch.setattr(config.State.__init__, "__defaults__", (tmp_path / "state.json",))
     monkeypatch.setattr(errors, "ERROR_FILE", tmp_path / "error.log")
     monkeypatch.setattr(app, "REFRESH_SECONDS", 0.3)
-    monkeypatch.setattr(app, "UNDO_SECONDS", 0.8)
+    monkeypatch.setattr(answering, "UNDO_SECONDS", 0.8)
     found = Fake(tmp_path)
     found.add("aaa1", "ABC-101 develop", "working", pid=1, status="busy")
     found.add("aaa2", "abc-101 test", "blocked", pid=2, status="waiting", waitingFor="input needed", text=ASK)
