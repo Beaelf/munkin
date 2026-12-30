@@ -383,3 +383,13 @@ def test_broken_effect_state_is_ignored(tmp_path):
     path.write_text('{"gone": [["ok", 3], ["x"], 5, ["y", "z"]], "effect": 7}')
     state = config.State(path)
     assert state.gone == [("ok", 3)] and state.effect == ""
+
+
+@pytest.mark.parametrize("name", zodiac.NAMES)
+def test_a_sleeping_animal_is_the_same_one_with_closed_eyes(name):
+    awake = [row if len(row) == zodiac.PICTURE_WIDTH else row + row[::-1] for row in zodiac.ART[name][1].split()]
+    asleep = effects.close_eyes(awake)
+    assert [re.sub("[^.]", "#", row) for row in asleep] == [re.sub("[^.]", "#", row.replace("e", "#")) for row in awake]
+    lines = [eye for row in asleep for eye in re.findall("e+", row)]
+    # One whole line for each eye, not bits of one
+    assert lines and {len(line) for line in lines} == {4}

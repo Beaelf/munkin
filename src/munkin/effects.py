@@ -1,6 +1,7 @@
 """The little stage at the top left. What plays there follows the sessions."""
 import math
 import random
+import re
 from dataclasses import dataclass, field
 from functools import cache
 
@@ -28,10 +29,6 @@ CODER = """...hhhhhhh....................... ..hhhhhhhhh...................... .
 ..nnnnnn....d...................d""".split()
 LINE_LENGTHS = (7, 4, 9, 5, 8, 3)
 
-# The horse is drawn from the side, so it lies down to sleep. One letter is one character wide
-SLEEPING_HORSE = """......#a................ .....##aa............... ...#####aa.............. ..#######aa.............
-.###ee###aa..######..... #########aa###########.. #n#####.##############a. .##.....##############aa
-........##############.a ......######..#######..a""".split()
 NUDGE = (2, 0, 0, 2, 2, 0, 0, 2, 2, 2, 2, 2, 2, 2)
 
 HORSE = "..............bb.... .............bbbbbb. b.bbbbbbbbbbbbb..bb. .bbbbbbbbbbbbb......".split()
@@ -125,10 +122,7 @@ def animal(stage: Stage, name: str, x: int, y: int, asleep: bool = False) -> Non
     rows = [row if len(row) == zodiac.PICTURE_WIDTH else row + row[::-1] for row in drawn.split()]
     if asleep:
         colours = colours | {"e": "#3a2a22", "n": "#7d4c29"}
-        if name == "horse":
-            rows, y = ["".join(p * 2 for p in row) for row in SLEEPING_HORSE], 0
-        else:
-            rows = close_eyes(rows)
+        rows = close_eyes(rows)
     stage.paint(rows, x, y, colours)
 
 
@@ -136,10 +130,12 @@ def close_eyes(rows: list[str]) -> list[str]:
     """A closed eye is a dark line, a little wider than the open one."""
     last = max(y for y, row in enumerate(rows) if "e" in row)
     line = list(rows[last])
-    for x in [x for x, pixel in enumerate(line) if pixel == "e"]:
-        side = x - 2 if x < zodiac.PICTURE_WIDTH // 2 else x + 2
-        if line[side] != ".":
-            line[side] = "e"
+    for eye in re.finditer("e+", rows[last]):
+        # Outwards, all of it to the same side: the eye of the horse is in the middle
+        step = -2 if eye.start() < zodiac.PICTURE_WIDTH // 2 else 2
+        for x in range(*eye.span()):
+            if line[x + step] != ".":
+                line[x + step] = "e"
     return ["".join(line) if y == last else row.replace("e", "#") for y, row in enumerate(rows)]
 
 
@@ -170,14 +166,12 @@ def nudge(stage: Stage, step: int, name: str, words: tuple[str, str], colour: st
 # ---- nothing to do ----
 
 def nap(stage: Stage, step: int, name: str, colour: str) -> None:
-    # The horse breathes out to the left
-    is_horse = name == "horse"
-    animal(stage, name, 18 if is_horse else 4, 2, asleep=True)
+    animal(stage, name, 4, 2, asleep=True)
     for index, letter in enumerate("zzZ"):
         up = (step // 3 + index * 4) % 12
         if up < 9:
             drift = up // 2 + index
-            stage.write(letter, 8 - drift if is_horse else 14 + drift, max(0, 3 - up // 3), colour, letter == "Z")
+            stage.write(letter, 14 + drift, max(0, 3 - up // 3), colour, letter == "Z")
 
 
 # ---- something has waited for long ----
@@ -452,8 +446,7 @@ class Player:
 
     def width(self, name: str, words: tuple[str, str]) -> int:
         """Columns that what is showing really uses, so that the text beside it is close. Stays the same while it plays."""
-        nap_width = 33 if name == "horse" else 21
-        return {"typing": 18, "nap": nap_width, "nudge": 18 + max(map(cell_len, words)), "off": zodiac.WIDTH}.get(self.showing, WIDTH)
+        return {"typing": 18, "nap": 21, "nudge": 18 + max(map(cell_len, words)), "off": zodiac.WIDTH}.get(self.showing, WIDTH)
 
     def draw(self, name: str, words: tuple[str, str], palette: Palette) -> Text:
         stage, showing = Stage(palette.background), self.showing
