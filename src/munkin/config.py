@@ -101,9 +101,8 @@ class State:
         self.animal: str = read("animal", str)
         # Empty follows the sessions
         self.effect: str = read("effect", str)
-        # Names of the last deleted sessions, each with the number of its colour
-        gone = [n for n in read("gone", list) if isinstance(n, list) and list(map(type, n)) == [str, int]]
-        self.gone: list[tuple[str, int]] = [(name, colour) for name, colour in gone]
+        # Pictures instead of blocks, where the terminal shows them
+        self.pictures: bool = read("pictures", bool)
         # Ids of folded headers
         self.folded: set[str] = set(read("folded", list))
 
@@ -111,8 +110,8 @@ class State:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         data = {"dismissed": self.dismissed, "archived": self.archived, "groups": self.groups, "folders": self.folders,
                 "pinned": self.pinned, "places": self.places,
-                "grouping": self.grouping, "order": self.order, "animal": self.animal, "effect": self.effect,
-                "gone": self.gone, "folded": sorted(self.folded)}
+                "grouping": self.grouping, "order": self.order, "animal": self.animal, "effect": self.effect, "pictures": self.pictures,
+                "folded": sorted(self.folded)}
         temporary = self.path.with_suffix(".tmp")
         temporary.write_text(json.dumps(data), encoding="utf-8")
         temporary.replace(self.path)

@@ -1,22 +1,27 @@
 """What the window shows while you are away from your desk: nothing about your work."""
 import fcntl
+import os
 import random
 import struct
 import sys
 import termios
 import threading
 import time
+from itertools import groupby
+from operator import itemgetter
+from pathlib import Path
 
 from rich.segment import Segment
 from rich.style import Style
 from textual import events
 from textual.app import ComposeResult
+from textual.geometry import Region
 from textual.message import Message
 from textual.screen import Screen
 from textual.strip import Strip
 from textual.widget import Widget
 
-from . import cat_and_mouse, film
+from . import asking, cat_and_mouse, film
 from .asking import Pictures
 from .theme import LIGHT
 
@@ -46,6 +51,89 @@ class Page(Widget):
         if y >= len(self.cells):
             return Strip.blank(self.size.width)
         return Strip([Segment(char, Style(color=front, bgcolor=back)) for char, front, back in self.cells[y]]).simplify()
+
+
+class Blocks(Widget):
+    """The film in blocks, for every terminal. In a window too small for it, the page with the cat and the mouse."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.path: Path | None = None
+        self.film: film.Film | None = None
+        self.rows: list[bytes] = []
+        self.high = 3 if asking.draws_small_blocks(dict(os.environ)) else 2
+        # How each combination of blocks is drawn
+        self.known: dict[bytes, tuple[str, Style]] = {}
+
+    def on_mount(self) -> None:
+        self.began, self.last = time.monotonic(), -1
+        self.set_interval(1 / 24, self.next_frame)
+
+    def on_resize(self) -> None:
+        self.open(film.blocks(*self.size, self.high))
+        self.next_frame()
+
+    def open(self, path: Path | None) -> None:
+        if path == self.path and self.film:
+            return
+        self.close()
+        self.path, self.last = path, -1
+        try:
+            self.film = film.Film(path) if path else None
+        except (OSError, ValueError, KeyError, TypeError):
+            self.film = None
+        if not self.film:
+            if not self.query(Page):
+                self.mount(Page())
+            return
+        self.query(Page).remove()
+
+    def close(self) -> None:
+        if self.film:
+            self.film.close()
+        self.film, self.rows = None, []
+
+    def next_frame(self) -> None:
+        if not self.film or (due := int((time.monotonic() - self.began) * self.film.fps) % self.film.count) == self.last:
+            return
+        self.last, before = due, self.rows
+        try:
+            self.rows = self.film.rows(due)
+        except (OSError, ValueError, EOFError, RuntimeError, film.lzma.LZMAError):
+            # A damaged file. The last picture stays and still hides everything
+            return
+        if len(before) != len(self.rows):
+            self.refresh()
+            return
+        high = self.high
+        top = (self.size.height - len(self.rows) // high) // 2
+        changed = [y for y in range(0, len(self.rows), high) if self.rows[y:y + high] != before[y:y + high]]
+        if changed:
+            self.refresh(*(Region(0, top + y // high, self.size.width, 1) for y in changed))
+
+    def cell(self, blocks: bytes) -> tuple[str, Style]:
+        if blocks not in self.known:
+            char, *colours = film.sign(blocks)
+            front, behind = ("#" + self.film.colours[number * 3:number * 3 + 3].hex() for number in colours)
+            self.known[blocks] = char, Style(color=front, bgcolor=behind)
+        return self.known[blocks]
+
+    def render_line(self, y: int) -> Strip:
+        if not self.film:
+            return Strip.blank(self.size.width)
+        paper = Style(bgcolor=self.film.paper)
+        at = (y - (self.size.height - len(self.rows) // self.high) // 2) * self.high
+        if not 0 <= at < len(self.rows):
+            return Strip.blank(self.size.width, paper)
+        rows, wide = self.rows[at:at + self.high], self.film.width // 2
+        drawn = [self.cell(b"".join(row[x:x + 2] for row in rows)) for x in range(0, wide * 2, 2)]
+        cells = [Segment("".join(char for char, _ in run), style) for style, run in groupby(drawn, key=itemgetter(1))]
+        left = (self.size.width - wide) // 2
+        right = self.size.width - left - wide
+        return Strip([Segment(" " * left, paper), *cells, Segment(" " * right, paper)], self.size.width)
+
+    def on_unmount(self) -> None:
+        self.close()
 
 
 class Cinema(Widget):
@@ -109,7 +197,7 @@ class Cinema(Widget):
         self.over.set()
         self.taken.set()
         self.film.close()
-        self.app.write_to_terminal(film.CLEAR)
+        self.app.write_to_terminal(film.clear())
 
     def render_line(self, y: int) -> Strip:
         return Strip.blank(self.size.width, Style(bgcolor=self.film.paper))
@@ -130,7 +218,7 @@ class Away(Screen):
             except (OSError, ValueError, KeyError, TypeError):
                 # Not there or damaged
                 pass
-        yield Page()
+        yield Blocks()
 
     def on_key(self, event: events.Key) -> None:
         event.stop()

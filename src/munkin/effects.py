@@ -9,7 +9,7 @@ from rich.cells import cell_len
 from rich.style import Style
 from rich.text import Text
 
-from . import zodiac
+from . import clips, zodiac
 from .theme import Palette, is_light
 
 # In characters. One character shows 2 x 2 pixels
@@ -45,7 +45,6 @@ STROKES = sorted((ANSWER[y][x], y, -x) for y in range(6) for x in range(7) if AN
 SNOWED_IN, ANSWERED, GONE_HOME = (140, 160), 168, 268
 
 LETTER_COLOURS = ("#2b7a8c", "#c4573a", "#c98a1b", "#6d8f35", "#8a63b8")
-MAX_NAMES, NAME_WIDTH = len(LETTER_COLOURS), 24
 SAMPLE_NAMES = ("fix login bug", "update readme", "retry test 4", "refactor cart", "split worker")
 SAMPLE_NEW = "fix alerts"
 PILE_ROWS = 3
@@ -263,15 +262,6 @@ class Letter:
     slot: int = 0
 
 
-def shorten(name: str) -> str:
-    """What fits on the stage, without signs that take no room."""
-    found = ""
-    for sign in " ".join(name.split()):
-        if sign.isprintable() and cell_len(sign) and cell_len(found + sign) <= NAME_WIDTH:
-            found += sign
-    return found.strip()
-
-
 def spell(name: str) -> list[tuple[str, int]]:
     """Every letter with its column, the whole name in the middle."""
     column, found = (WIDTH - cell_len(name)) // 2, []
@@ -293,7 +283,7 @@ class Letters:
         dice, heights = random.Random(5), [0] * WIDTH
         for index, (name, colour) in enumerate(self.names):
             for place, (sign, column) in enumerate(spell(name)):
-                letter = Letter(sign, LETTER_COLOURS[colour % MAX_NAMES], index, place, column)
+                letter = Letter(sign, LETTER_COLOURS[colour % len(LETTER_COLOURS)], index, place, column)
                 # The lowest place nearby, a little higher in the middle
                 near = range(max(1, column - 9), min(WIDTH - 2, column + 10))
                 letter.slot = min(near, key=lambda c: heights[c] + abs(c - WIDTH / 2) / 12 + dice.random() * 0.9)
@@ -369,108 +359,71 @@ HOLD_STEPS = 30
 
 SCENES = ("typing", "nudge", "nap", "audience", "letters")
 # In the order the key goes through them. Empty follows the sessions, "off" leaves only the animal
-CHOICES = ("", *SCENES, "off")
+CHOICES = ("", *clips.NAMES, *SCENES, "off")
 WITH_ANIMAL = ("nudge", "nap", "off")
 
 
-@dataclass
-class Once:
-    """Something that just happened and is shown one time."""
-    scene: str
-    start: int
-    end: int
-    letters: Letters | None = None
-
-
 class Player:
-    def __init__(self) -> None:
-        self.choice = ""
-        self.mood, self.long_waiting = zodiac.Mood.RESTING, frozenset()
-        self.gone: list[tuple[str, int]] = []
-        self.queue: list[Once] = []
-        self.scene, self.step, self.clock = "", 0, 0
-        self.sample: Letters | None = None
+    """What stands at the top left: drawn beforehand (clips), drawn here, or only the animal."""
 
-    def choose(self, choice: str) -> None:
-        self.choice, self.step, self.sample = choice, 0, None
-        self.queue.clear()
+    def __init__(self, choice: str = "", greets: bool = False) -> None:
+        """`greets`: starts with the logo, unless something was chosen."""
+        self.mood = zodiac.Mood.RESTING
+        # Sessions that need you
+        self.waiting: frozenset[str] = frozenset()
+        self.choose(choice, greets)
 
-    def follow(self, mood: zodiac.Mood, long_waiting: frozenset[str], moved: set[str]) -> None:
-        """`long_waiting`: sessions that have waited for long. `moved`: those where something happened lately."""
-        if self.long_waiting & moved:
-            self.add(Once("audience", ANSWERED, GONE_HOME))
-        self.mood, self.long_waiting = mood, long_waiting
+    def choose(self, choice: str, greets: bool = False) -> None:
+        self.choice, self.seconds = choice, 0.0
+        self.story = None if choice in (*SCENES, "off") else clips.Story(choice, greets)
+        self.follow(self.mood, self.waiting, set())
 
-    def deleted(self, name: str) -> None:
-        if name := shorten(name):
-            colour = (self.gone[-1][1] + 1) % MAX_NAMES if self.gone else 0
-            self.gone = [*self.gone, (name, colour)][-MAX_NAMES:]
-            found = Letters(list(self.gone))
-            self.add(Once("letters", (len(self.gone) - 1) * NAME_STEPS, found.fallen + HOLD_STEPS // 2, found))
-
-    def created(self, name: str) -> None:
-        # The first ones have no pile to take from
-        if self.gone and (name := shorten(name)):
-            found = Letters(list(self.gone), name)
-            self.add(Once("letters", found.fallen, found.fallen + found.assembled + HOLD_STEPS, found))
-
-    def add(self, once: Once) -> None:
-        # Deleting a whole group shows the last few
-        if not self.choice and len(self.queue) < MAX_NAMES:
-            self.queue.append(once)
+    def follow(self, mood: zodiac.Mood, waiting: frozenset[str], moved: set[str]) -> None:
+        """`waiting`: sessions that need you. `moved`: those that went on, as they do after an answer."""
+        answered = bool((self.waiting - waiting) & moved)
+        self.mood, self.waiting = mood, waiting
+        if self.story:
+            self.story.follow(bool(waiting), mood == zodiac.Mood.WORKING, answered)
 
     @property
-    def showing(self) -> str:
-        if self.choice:
-            return self.choice
-        if self.queue:
-            return self.queue[0].scene
-        if self.long_waiting:
-            return "audience"
-        return {zodiac.Mood.WAITING: "nudge", zodiac.Mood.WORKING: "typing"}.get(self.mood, "nap")
+    def step(self) -> int:
+        return int(self.seconds / FRAME_SECONDS + 1e-6)
 
-    def tick(self) -> None:
-        self.clock += 1
-        self.step += 1
-        if self.choice:
-            return
-        if self.queue and self.scene == "once":
-            if self.step >= self.queue[0].end:
-                self.queue.pop(0)
-                self.scene = ""
-        wanted = "once" if self.queue else self.showing
-        if wanted != self.scene:
-            self.scene, self.step = wanted, self.queue[0].start if self.queue else 0
-        elif wanted == "audience" and self.step >= SNOWED_IN[1]:
-            self.step = SNOWED_IN[0]
+    def tick(self, seconds: float = FRAME_SECONDS) -> bool:
+        """Whether there is something else to see."""
+        if self.story:
+            return self.story.tick(seconds)
+        before = self.step
+        self.seconds += seconds
+        return self.step != before
 
     def width(self, name: str, words: tuple[str, str]) -> int:
         """Columns that what is showing really uses, so that the text beside it is close. Stays the same while it plays."""
-        return {"typing": 18, "nap": 21, "nudge": 18 + max(map(cell_len, words)), "off": zodiac.WIDTH}.get(self.showing, WIDTH)
+        if self.story:
+            return self.story.columns
+        return {"typing": 18, "nap": 21, "nudge": 18 + max(map(cell_len, words)), "off": zodiac.WIDTH}.get(self.choice, WIDTH)
 
     def draw(self, name: str, words: tuple[str, str], palette: Palette) -> Text:
-        stage, showing = Stage(palette.background), self.showing
-        if showing == "off":
-            return zodiac.draw(name, self.mood, self.clock, palette.background, palette.wait)
-        if showing == "typing":
-            typing(stage, self.step)
-        elif showing == "nudge":
-            nudge(stage, self.step, name, words, palette.wait)
-        elif showing == "nap":
-            nap(stage, self.step, name, palette.accent)
-        elif showing == "audience":
-            audience(stage, self.step % GONE_HOME, self.clock, palette)
+        if self.story:
+            return clips.drawn(*self.story.shown, palette.footage, HEIGHT)
+        stage, step = Stage(palette.background), self.step
+        if self.choice == "off":
+            return zodiac.draw(name, self.mood, step, palette.background, palette.wait)
+        if self.choice == "typing":
+            typing(stage, step)
+        elif self.choice == "nudge":
+            nudge(stage, step, name, words, palette.wait)
+        elif self.choice == "nap":
+            nap(stage, step, name, palette.accent)
+        elif self.choice == "audience":
+            audience(stage, step % GONE_HOME, step, palette)
         else:
-            self.draw_letters(stage, palette)
+            letters = sample_letters()
+            step %= letters.fallen + letters.assembled + HOLD_STEPS
+            letters.draw(stage, step, step - letters.fallen, palette.accent)
         return stage.draw(self.width(name, words))
 
-    def draw_letters(self, stage: Stage, palette: Palette) -> None:
-        if self.choice:
-            # Chosen by hand: everything from the start, over and over
-            if not self.sample:
-                self.sample = Letters([(name, i) for i, name in enumerate(SAMPLE_NAMES)], SAMPLE_NEW)
-            letters = self.sample
-            step = self.step % (letters.fallen + letters.assembled + HOLD_STEPS)
-        else:
-            letters, step = self.queue[0].letters, max(self.step, self.queue[0].start)
-        letters.draw(stage, step, step - letters.fallen, palette.accent)
+
+@cache
+def sample_letters() -> Letters:
+    return Letters([(name, i) for i, name in enumerate(SAMPLE_NAMES)], SAMPLE_NEW)

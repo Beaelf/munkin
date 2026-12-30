@@ -17,13 +17,20 @@ def listed():
     return json.loads((home / "sessions.json").read_text())
 
 
+def keep(items):
+    """In one go, so that nobody reads half of it."""
+    temporary = home / f"sessions.{os.getpid()}"
+    temporary.write_text(json.dumps(items))
+    temporary.replace(home / "sessions.json")
+
+
 if args[0] == "--version":
     print((home / "version").read_text() if (home / "version").exists() else "2.1.358 (Claude Code)")
 elif args[:2] == ["--bg", "--resume"]:
     if (home / "nostart").exists():
         sys.exit("No conversation found with that id.")
     item = {"id": args[2].removeprefix("full-"), "sessionId": args[2], "name": "back again", "state": "blocked", "cwd": os.getcwd()}
-    (home / "sessions.json").write_text(json.dumps([*listed(), item]))
+    keep([*listed(), item])
     # It is in the list before the command ends
     time.sleep(0.8)
     print(f"backgrounded\n  claude attach {item['id']}   open it")
@@ -46,13 +53,13 @@ elif args[0] == "--bg":
         del item["pid"], item["status"]
         (home / "jobs" / "new1").mkdir(parents=True)
         (home / "jobs" / "new1" / "state.json").write_text(json.dumps({"template": "exec", "intent": args[args.index("--exec") + 1]}))
-    (home / "sessions.json").write_text(json.dumps([*items, item]))
+    keep([*items, item])
     print("backgrounded · new1\n  claude attach new1   open it\n  claude stop new1")
 elif args[0] == "stop" and (home / "stops").exists():
     items = json.loads((home / "sessions.json").read_text())
     kept = [{k: v for k, v in i.items() if k not in ("pid", "status", "waitingFor")} | {"state": "stopped"} if i["id"] == args[1] else i
             for i in items]
-    (home / "sessions.json").write_text(json.dumps(kept))
+    keep(kept)
 elif args[0] == "rm" and (home / "refuse").exists():
     sys.exit("Worktree has commits that are not pushed anywhere.")
 elif args[0] == "attach":

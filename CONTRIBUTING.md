@@ -40,6 +40,7 @@ uv run ruff check .
 | `arranging.py`, `answering.py`, `managing.py` | What the keys do, in the groups of `docs/keys.md` |
 | `away.py`, `cat_and_mouse.py` | The page that hides everything |
 | `film.py`, `away.film` | The film on that page. `tools/pack_film.py` makes the file from pictures |
+| `blocks/` | The same film in blocks, in six widths, each with 2 x 2 and with 2 x 3 blocks in a character. `tools/pack_blocks.py` makes them from `away.film` |
 | `asking.py` | What the terminal can do, asked before the app starts |
 | `windows.py` | Small windows: questions, choices, effects, clearing away |
 | `progress.py` | What is due, lies still, or can be cleared away. No interface, easy to test |
@@ -49,7 +50,9 @@ uv run ruff check .
 | `terminal.py` | The live session on the right |
 | `groups.py` | Groups, order and filter. No interface, easy to test |
 | `new_session.py`, `complete.py`, `folders.py` | The window for a new session, and what `/`, `@` and paths offer |
-| `effects.py`, `zodiac.py` | The stage at the top left |
+| `__main__.py`, `process.py` | The start, and on macOS the restart under the name munkin: a renamed copy of the interpreter in `~/Library/Caches/munkin` |
+| `effects.py`, `zodiac.py` | The effects at the top left that are drawn on the spot, and the animals |
+| `clips.py`, `footage/` | The four effects drawn beforehand, and which part plays when |
 | `copying.py`, `keys.py` | Selecting with the mouse, and passing keys on |
 | `theme.py`, `i18n.py`, `config.py`, `parts.py` | Colours, texts, settings, and shared small pieces |
 

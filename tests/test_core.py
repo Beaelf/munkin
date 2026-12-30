@@ -8,7 +8,7 @@ import pytest
 from textual import events
 from textual._xterm_parser import XTermParser
 
-from munkin import app, config, effects, i18n, theme, zodiac
+from munkin import app, clips, config, effects, i18n, theme, zodiac
 from munkin.claude import ClaudeError, Message, Session, Status, Transcripts, find_project, list_sessions, name_of, remove, start
 from munkin.folders import cut_path, full_path, short_path, suggest
 from munkin.groups import Grouping, Labels, Order, group_sessions, make_sections, matches
@@ -336,37 +336,57 @@ def test_effect_keeps_its_size(choice, palette):
         assert [line.cell_len for line in lines] == [player.width("dog", ("12 waiting for you", "回我一下嘛～"))] * effects.HEIGHT
 
 
-def play(player, steps: int) -> list[str]:
-    shown = []
-    for _ in range(steps):
-        player.tick()
-        shown.append(player.showing)
-    return shown
+def parts(player, seconds: float) -> list[str]:
+    """Clips that play, each once in a row."""
+    found: list[str] = []
+    for _ in range(round(seconds * clips.FPS)):
+        player.tick(1 / clips.FPS)
+        if found[-1:] != [player.story.part.clip]:
+            found.append(player.story.part.clip)
+    return found
 
 
-def test_long_wait_ends_with_an_answer_only():
-    player, waiting = effects.Player(), zodiac.Mood.WAITING
-    player.follow(waiting, frozenset({"a"}), set())
-    # It goes on for as long as it takes
-    assert set(play(player, 500)) == {"audience"} and player.step < effects.SNOWED_IN[1]
+def test_the_stage_follows_what_happens():
+    player, mood = effects.Player(greets=True), zodiac.Mood
+    player.follow(mood.WORKING, frozenset(), set())
+    assert parts(player, 8) == ["logo", "bobber-work"]
+    player.follow(mood.RESTING, frozenset(), set())
+    assert parts(player, 1) == ["bobber-rest"]
+    player.follow(mood.WAITING, frozenset("ab"), set())
+    assert parts(player, 9) == ["door-arrive", "door-knock"]
+    # One answer opens the door, the last one ends the whole queue
+    player.follow(mood.WAITING, frozenset("b"), {"a"})
+    assert parts(player, 9) == ["door-open", "door-arrive", "door-knock"]
+    player.follow(mood.WORKING, frozenset(), {"b"})
+    assert parts(player, 12) == ["door-open", "domino", "bobber-work"]
     # No longer waiting, but nothing happened in it: marked as no question, archived, or stopped
-    player.follow(waiting, frozenset(), set())
-    assert set(play(player, 5)) == {"nudge"}
-    player.follow(waiting, frozenset({"a"}), set())
-    player.follow(zodiac.Mood.WORKING, frozenset(), {"a"})
-    shown = play(player, 110)
-    assert shown[0] == "audience" and shown[-1] == "typing" and 98 <= shown.count("audience") <= 101
+    player.follow(mood.WAITING, frozenset("c"), set())
+    parts(player, 5)
+    player.follow(mood.RESTING, frozenset(), set())
+    assert parts(player, 5) == ["bobber-rest"]
+
+
+@pytest.mark.parametrize("choice", clips.NAMES)
+def test_a_chosen_effect_plays_all_of_it_without_a_break(choice):
+    player = effects.Player(choice, greets=True)
+    count, seen = len(clips.load(choice)["light"]), []
+    for _ in range(count * 2):
+        seen.append(player.story.shown)
+        # Whatever happens meanwhile
+        player.follow(zodiac.Mood.WAITING, frozenset("a") if len(seen) % 50 < 25 else frozenset(), {"a"})
+        player.tick(1 / clips.FPS)
+    assert seen == [(choice, frame) for frame in range(count)] * 2
+
+
+@pytest.mark.parametrize("name", clips.PICTURES)
+@pytest.mark.parametrize("which", ["light", "dark"])
+def test_pictures_go_with_the_characters(name, which):
+    frames = clips.load(name)[which]
+    assert len(clips.pictures(name, which).namelist()) == len(frames)
+    assert clips.png(name, len(frames) - 1, which).startswith(b"\x89PNG")
 
 
 def test_letters_of_real_names():
-    player = effects.Player()
-    # Nothing to build from yet
-    player.created("first")
-    assert not player.queue
-    for name in ("修复登录 bug", "x" * 60, "", "\u200b", "a", "b", "c", "d"):
-        player.deleted(name)
-    assert len(player.gone) == 5 and len({colour for _, colour in player.gone}) == 5
-    assert effects.shorten("x" * 60) == "x" * effects.NAME_WIDTH and effects.shorten("登" * 60) == "登" * 12
     letters = effects.Letters([("修复登录 bug", 0), ("retry", 1)], "Bug 登顶")
     # Same letters whatever their case; what the pile lacks is made new
     assert sorted(item.sign for i, item in enumerate(letters.letters) if i in letters.taken) == ["B", "g", "u", "登"]
@@ -380,9 +400,9 @@ def test_letters_of_real_names():
 
 def test_broken_effect_state_is_ignored(tmp_path):
     path = tmp_path / "state.json"
-    path.write_text('{"gone": [["ok", 3], ["x"], 5, ["y", "z"]], "effect": 7}')
+    path.write_text('{"gone": [["ok", 3]], "effect": 7}')
     state = config.State(path)
-    assert state.gone == [("ok", 3)] and state.effect == ""
+    assert state.effect == ""
 
 
 @pytest.mark.parametrize("name", zodiac.NAMES)

@@ -11,7 +11,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Input, OptionList, Static
 
-from . import effects, zodiac
+from . import clips, effects, zodiac
 from .parts import MARKER, ON_CLICK, styled
 from .progress import Leftover
 
@@ -117,18 +117,18 @@ class Picker(ModalScreen[Choice | None]):
         self.dismiss(None)
 
 
-class EffectPicker(ModalScreen[tuple[str, str] | None]):
-    """Every effect and animal, playing while you look for the one you want. Gives back both."""
+class EffectPicker(ModalScreen[tuple[str, str, bool] | None]):
+    """Every effect and animal, playing while you look for the one you want. Gives back both, and whether to use pictures."""
     BINDINGS = [
         Binding("escape,q", "close(False)"), Binding("enter", "close(True)"),
         Binding("up", "move(-1)"), Binding("down,e", "move(1)"), Binding("left", "move_animal(-1)"), Binding("right,p", "move_animal(1)"),
+        Binding("v", "switch_pictures"),
     ]
 
-    def __init__(self, choice: str, animal: str) -> None:
+    def __init__(self, choice: str, animal: str, pictures: bool) -> None:
         super().__init__()
-        self.choice, self.animal = choice, animal
-        self.player = effects.Player()
-        self.player.choose(choice)
+        self.choice, self.animal, self.pictures = choice, animal, pictures
+        self.player = effects.Player(choice)
         self.had_animal = False
 
     def compose(self) -> ComposeResult:
@@ -145,16 +145,16 @@ class EffectPicker(ModalScreen[tuple[str, str] | None]):
     def on_mount(self) -> None:
         self.draw_choices()
         self.play()
-        self.set_interval(effects.FRAME_SECONDS, self.play)
+        self.set_interval(1 / clips.FPS, lambda: self.play(1 / clips.FPS))
 
     def on_click(self, event: events.Click) -> None:
         if event.widget is self:
             self.dismiss(None)
 
-    def play(self) -> None:
+    def play(self, seconds: float = 0) -> None:
         # What follows the sessions does so here too
-        self.player.mood, self.player.long_waiting = self.app.player.mood, self.app.player.long_waiting
-        self.player.tick()
+        self.player.follow(self.app.player.mood, self.app.player.waiting, set())
+        self.player.tick(seconds)
         palette = self.app.palette
         self.query_one("#effect-preview", Static).update(self.player.draw(self.animal, self.app.nudge_words, palette))
         if self.has_animal != self.had_animal:
@@ -163,7 +163,7 @@ class EffectPicker(ModalScreen[tuple[str, str] | None]):
 
     @property
     def has_animal(self) -> bool:
-        return self.player.showing in effects.WITH_ANIMAL
+        return self.player.choice in effects.WITH_ANIMAL
 
     def draw_choices(self) -> None:
         palette, text, lines, names, hint = self.app.palette, self.app.text, [], Text(), Text()
@@ -179,11 +179,18 @@ class EffectPicker(ModalScreen[tuple[str, str] | None]):
             style = Style(color=palette.accent, bold=True, underline=True) if animal == self.animal else Style(color=palette.muted)
             names.append(text(f"animal.{animal}"), style=style + Style(meta={ON_CLICK: f"screen.pick_animal({index})"})).append("  ")
         self.query_one("#effect-animals", Static).update(names)
-        clicks = {"effect.keys": "", "effect.animal_keys": "", "effect.enter": "screen.close(True)", "effect.escape": "screen.close(False)"}
+        look = "effect.pictures" if self.pictures else "effect.blocks"
+        clicks = {"effect.keys": "", "effect.animal_keys": "", look: "screen.switch_pictures",
+                  "effect.enter": "screen.close(True)", "effect.escape": "screen.close(False)"}
         for key, click in clicks.items():
-            if self.has_animal or key != "effect.animal_keys":
+            # Only a terminal that shows pictures has a choice
+            if self.has_animal if key == "effect.animal_keys" else self.app.pictures or key != look:
                 hint.append(text(key), style=Style(color=palette.muted, meta={ON_CLICK: click} if click else None)).append("    ")
         self.query_one("#effect-keys", Static).update(hint)
+
+    def action_switch_pictures(self) -> None:
+        self.pictures = not self.pictures
+        self.draw_choices()
 
     def action_pick(self, index: int) -> None:
         if effects.CHOICES[index] != self.choice:
@@ -205,7 +212,7 @@ class EffectPicker(ModalScreen[tuple[str, str] | None]):
             self.action_pick_animal((zodiac.NAMES.index(self.animal) + step) % len(zodiac.NAMES))
 
     def action_close(self, confirmed: bool) -> None:
-        self.dismiss((self.choice, self.animal) if confirmed else None)
+        self.dismiss((self.choice, self.animal, self.pictures) if confirmed else None)
 
 
 class ClearPicker(ModalScreen[list[str] | None]):

@@ -8,7 +8,7 @@ requires-python = ">=3.11"
 dependencies = ["textual>=8.0,<9", "pyte>=0.8.2,<0.9"]
 
 [project.scripts]
-munkin = "munkin.app:main"
+munkin = "munkin.__main__:main"
 
 [dependency-groups]
 dev = ["pytest>=8", "pytest-asyncio>=0.24", "pytest-xdist>=3.6", "ruff>=0.8"]

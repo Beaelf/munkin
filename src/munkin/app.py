@@ -6,6 +6,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 from datetime import datetime
 from functools import partial
 from importlib.metadata import version
@@ -24,7 +25,7 @@ from textual.timer import Timer
 from textual.widgets import ContentSwitcher, Input, OptionList, Static
 from textual.widgets.option_list import Option
 
-from . import answering, asking, claude, effects, film, notify, pulls, zodiac
+from . import answering, asking, claude, clips, effects, film, notify, pulls, zodiac
 from .answering import Answering, Pending
 from .arranging import Arranging
 from .away import Away
@@ -43,7 +44,7 @@ from .parts import ON_CLICK, styled
 from .pulls import OVER, Pull
 from .rows import Rows
 from .session_list import LIST_WIDTH, SPINNER_SECONDS, STATUS_ICON, SessionList
-from .stage import ANSWERED, LONG_WAIT_SECONDS, Stage
+from .stage import ANSWERED, Stage
 from .terminal import Terminal
 from .theme import PALETTES, UNKNOWN, Message, Palette, PlainCode, markdown_theme, parse_background
 from .tickets import Ticket
@@ -136,7 +137,7 @@ class Munkin(Rows, Stage, Arranging, Answering, Managing, App):
     #keys {{ height: 2; padding: 0 1; border-top: solid $desk-line; }}
     /* See-through, so the list stays in view above */
     #clear-scroll {{ height: auto; max-height: 14; margin: 1 0; scrollbar-size-vertical: 0; }}
-    #effects {{ height: 8; margin-top: 1; }}
+    #effects {{ height: 11; margin-top: 1; }}
     #effect-list {{ width: 27; }}
     #effect-preview {{ height: 6; }}
     #effect-animals {{ height: 1; margin-bottom: 1; }}
@@ -196,10 +197,11 @@ class Munkin(Rows, Stage, Arranging, Answering, Managing, App):
         self.armed_timer: Timer | None = None
         # Stopping has to finish before deleting starts
         self.command_lock = Lock()
-        self.player = effects.Player()
-        self.player.choice = self.state.effect if self.state.effect in effects.CHOICES else ""
-        self.player.gone = [*self.state.gone]
-        self.stage_shown = Text()
+        self.player = effects.Player(self.state.effect if self.state.effect in effects.CHOICES else "", greets=True)
+        self.stage_shown, self.stage_time, self.stage_covered = Text(), time.monotonic(), False
+        # The frame that is up as a picture, and where
+        self.picture_shown: tuple[tuple[str, int], tuple[int, int, int, int]] | None = None
+        self.picture_turn = 0
         # Where the details are after a crash
         self.error_file: Path | None = None
         self.query_text = ""
@@ -241,9 +243,11 @@ class Munkin(Rows, Stage, Arranging, Answering, Managing, App):
         self.set_interval(REFRESH_SECONDS, self.refresh_sessions)
         self.check_version()
         self.set_interval(SPINNER_SECONDS, self.list_box.spin)
-        self.set_interval(effects.FRAME_SECONDS, self.play)
+        self.set_interval(1 / clips.FPS, self.play)
 
     def on_resize(self, event: events.Resize) -> None:
+        # The terminal may have dropped it
+        self.clear_picture()
         self.place_stage()
 
     # ---- the stage at the top left ----
@@ -289,7 +293,6 @@ class Munkin(Rows, Stage, Arranging, Answering, Managing, App):
                     session.status = Status.DONE
             self.keep_new_names(sessions)
             before, self.sessions = self.sessions, sessions
-            self.follow_sessions(before)
             if self.loaded:
                 self.tell_news(before)
             self.look_up([url for s in sessions for url in s.pulls], [t for s in sessions if (t := self.ticket_name(s))])
@@ -399,7 +402,7 @@ class Munkin(Rows, Stage, Arranging, Answering, Managing, App):
         return isinstance(self.screen, Away)
 
     def action_leave(self) -> None:
-        self.push_screen(Away(self.pictures))
+        self.push_screen(Away(self.pictures if self.state.pictures else None))
 
     def notify(self, *args, **more) -> None:
         if not self.is_away:
@@ -598,11 +601,9 @@ class Munkin(Rows, Stage, Arranging, Answering, Managing, App):
         count = {status: sum(s.status == status for s in active) for status in Status}
         waiting = count[Status.WAITING] + count[Status.MAYBE]
         mood = zodiac.Mood.WAITING if waiting else zodiac.Mood.WORKING if count[Status.WORKING] else zodiac.Mood.RESTING
-        now = datetime.now().astimezone()
-        old = {s.id for s in active if s.since and (now - s.since).total_seconds() >= LONG_WAIT_SECONDS}
         # Only an answer makes it move again; stopping it or marking it as no question does not count
-        moved = {s.id for s in active if s.id not in old and s.status in ANSWERED}
-        self.player.follow(mood, frozenset(s.id for s in active if s.needs_me and s.id in old), moved)
+        moved = {s.id for s in active if s.status in ANSWERED}
+        self.player.follow(mood, frozenset(s.id for s in active if s.needs_me), moved)
         top = styled(self.text("top.waiting", n=waiting), self.palette.wait if waiting else self.palette.muted)
         rest = [self.text("top.working", n=count[Status.WORKING]), self.text("top.total", n=len(active))]
         top.append("".join(f" · {part}" for part in rest), style=self.palette.muted)
@@ -777,6 +778,7 @@ class Munkin(Rows, Stage, Arranging, Answering, Managing, App):
         self.reload()
 
     def action_official(self) -> None:
+        self.clear_picture()
         with self.suspend():
             subprocess.run(["claude", "agents"], check=False)
         self.refresh_sessions()
@@ -825,7 +827,7 @@ def main() -> None:
     finally:
         if desk.pictures:
             # Also after a crash, when the page had no chance to
-            print(film.CLEAR, end="", flush=True)
+            print(film.clear() + film.clear(film.STAGE_NUMBERS), end="", flush=True)
     if desk.error_file:
         sys.exit(desk.text("error.crash", path=desk.error_file))
 

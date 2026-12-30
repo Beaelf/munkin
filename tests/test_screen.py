@@ -815,45 +815,24 @@ def tall(fake):
     os.close(found.master)
 
 
-TIGER, CODER, HORSE, PAPER = "e8893c", "4f7fa0", "8a5a3a", "f0dfb2"
+TIGER, CODER = "e8893c", "4f7fa0"
+# The first at the door, the bobber, and the last of the dominoes
+KNOCKER, BOBBER, LAST = "f0483e", "e8412d", "14c8a0"
+LOGO_SECONDS = 6
 
 
 def test_effects_follow_the_sessions(tall, fake):
-    # Beside the counts, and only there
-    tall.until(lambda: TIGER in stage_colours(tall) and "3 waiting for you" in stage_text(tall))
-    # The counts make room a moment after the effect is there
-    tall.until(lambda: "need you" in tall.screen.display[2][39:], 2)
-    assert not any(TIGER in (c.fg, c.bg) for y in range(5, 40) for c in tall.screen.buffer[y].values())
-    for short_id in ("aaa2", "aaa3"):
-        fake.change(short_id, state="working", waitingFor="", status="busy")
-    fake.change("ccc1", state="working")
-    # The counts move up to whatever is showing
-    tall.until(lambda: CODER in stage_colours(tall) and "working" in tall.screen.display[2][19:45])
+    # The logo says hello, and then someone knocks. The counts stand beside them, and move up to whatever is showing
+    tall.until(lambda: "need you" in tall.screen.display[2][29:45] and "▄" in stage_text(tall))
+    assert KNOCKER not in stage_colours(tall)
+    tall.until(lambda: KNOCKER in stage_colours(tall) and "need you" in tall.screen.display[2][25:40], LOGO_SECONDS + 4)
+    assert not any(KNOCKER in (c.fg, c.bg) for y in range(4, 40) for c in tall.screen.buffer[y].values())
+    # All of it is answered: they go in, and the dominoes fall
     for item in fake.items:
-        item.update(state="stopped", status="")
+        item.update(state="working", waitingFor="", status="busy")
     fake.save()
-    tall.until(lambda: TIGER in stage_colours(tall) and "z" in stage_text(tall))
-    # A question that has waited for long, and then its answer
-    fake.change("aaa3", state="blocked", startedAt=0)
-    tall.until(lambda: HORSE in stage_colours(tall) and "?" in stage_text(tall), 12)
-    fake.change("aaa3", state="working", startedAt=time.time() * 1000)
-    tall.until(lambda: PAPER in stage_colours(tall), 12)
-
-
-def test_deleted_name_falls_and_a_new_one_is_built(tall, fake):
-    # The animal is there before the sessions are
-    tall.until(lambda: "waiting for you" in stage_text(tall))
-    fake.items = [i for i in fake.items if i["id"] != "bbb1"]
-    fake.save()
-    tall.until(lambda: "ABC-102 develop" in stage_text(tall).splitlines()[0])
-    # All of it lies in the lowest rows
-    tall.until(lambda: sorted("".join(stage_text(tall).splitlines()[2:]).replace(" ", "")) == sorted("ABC-102develop"))
-    tall.until(lambda: json.loads(tall.state.read_text())["gone"] == [["ABC-102 develop", 0]])
-    # Then it goes back to what it was
-    tall.until(lambda: TIGER in stage_colours(tall), 12)
-    fake.add("new9", "code plan", "working", startedAt=time.time() * 1000)
-    tall.until(lambda: "code plan" in stage_text(tall).splitlines()[0], 14)
-    tall.until(lambda: TIGER in stage_colours(tall), 12)
+    tall.until(lambda: tall.screen.display[2][38:50].strip() and "need you" in tall.screen.display[2][37:50], 8)
+    tall.until(lambda: BOBBER in stage_colours(tall) and "need you" in tall.screen.display[2][35:48], 9)
 
 
 def sheet_colours(program) -> set[str]:
@@ -866,19 +845,23 @@ RABBIT = "d98fa5"
 
 
 def test_choosing_an_effect(tall):
-    tall.until(lambda: "waiting for you" in stage_text(tall))
+    tall.until(lambda: "need you" in tall.screen.display[2])
     screen = lambda: "\n".join(tall.screen.display)  # noqa: E731
     saved = lambda: json.loads(tall.state.read_text())  # noqa: E731
     tall.press(b"e")
     # All at once, and the present one plays
-    words = ("Effects and animals", "Typing", "Second-hand", "Only the animal", "rooster", "← → animal")
+    words = ("Effects and animals", "Hopping dot", "Bobber", "Dominoes", "Open the door", "Typing", "Second-hand", "Only the animal")
     tall.until(lambda: all(word in screen() for word in words))
-    tall.until(lambda: TIGER in sheet_colours(tall))
+    # Each of the new ones can be kept, and tells its story here first
+    tall.press(DOWN * 4)
+    tall.until(lambda: KNOCKER in sheet_colours(tall) and "your answer lets them in" in screen())
+    tall.press(DOWN * 2)
+    tall.until(lambda: TIGER in sheet_colours(tall) and "rooster" in screen() and "← → animal" in screen())
     tall.press(RIGHT)
     tall.until(lambda: RABBIT in sheet_colours(tall) and TIGER not in sheet_colours(tall))
     # It plays there before it is chosen, and without an animal there is none to see or to choose
-    tall.press(DOWN)
-    tall.until(lambda: CODER in sheet_colours(tall) and "while a session is working" in screen())
+    tall.press(UP)
+    tall.until(lambda: CODER in sheet_colours(tall) and "Only when chosen here" in screen())
     assert RABBIT not in sheet_colours(tall) and "rooster" not in screen() and "← → animal" not in screen()
     assert CODER not in stage_colours(tall) and "effect" not in saved()
     # Nothing changes without Enter

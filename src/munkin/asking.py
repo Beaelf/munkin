@@ -29,6 +29,11 @@ def may_show_pictures(env: dict[str, str]) -> bool:
                 or env.get("TERM_PROGRAM") == "Apple_Terminal")
 
 
+def draws_small_blocks(env: dict[str, str]) -> bool:
+    """These draw six blocks in a character themselves. Elsewhere the font may not have them."""
+    return env.get("TERM_PROGRAM", "").lower() in ("ghostty", "wezterm", "kitty") or env.get("TERM") in ("xterm-kitty", "xterm-ghostty")
+
+
 def ask() -> str:
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         return ""

@@ -78,7 +78,7 @@ While you write what to do, you can also type:
 | `o` | Claude's own agent view |
 | `e` | Choose the [effect](effects.md) at the top left and see each one play; clicking it does the same |
 | `p` | Choose the animal, in the same window |
-| `l` | Leave your desk: a short film, played over and over, hides the whole window, and no notification shows. Any key or click brings the list back. It does not lock the computer. The film needs a terminal that shows pictures (Kitty graphics protocol, as in Ghostty and kitty); others, and tmux and screen, show a cat and a mouse drawn with characters |
+| `l` | Leave your desk: a short film, played over and over, hides the whole window, and no notification shows. Any key or click brings the list back. It does not lock the computer. The film is drawn in blocks; for finer pictures press `v` in the window of `e`, in a terminal that shows them such as Ghostty or kitty |
 | `?` | All keys |
 | `q` | Quit. The sessions keep running |
 

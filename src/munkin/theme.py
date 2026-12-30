@@ -28,6 +28,11 @@ class Palette:
     # Of the terminal itself, empty when it did not say
     background: str = ""
 
+    @property
+    def footage(self) -> str:
+        """Which version of what was drawn beforehand. Of an unknown background the darker colours show best."""
+        return "dark" if self.selected == DARK.selected else "light"
+
 
 LIGHT = Palette(wait="#8a5a00", urgent="#b3261e", accent="#2b6777", muted="#58646b", line="#cfd8dc",
                 selected="#d9e8ec", selected_elsewhere="#e8edef")

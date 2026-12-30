@@ -40,6 +40,7 @@ uv run ruff check .
 | `arranging.py`、`answering.py`、`managing.py` | 每个按键做什么，分类和 `docs/keys.zh.md` 一样 |
 | `away.py`、`cat_and_mouse.py` | 离开时遮住全部的页面 |
 | `film.py`、`away.film` | 这个页面播放的短片，文件由 `tools/pack_film.py` 从图片打包 |
+| `blocks/` | 同一部短片的像素块版，六种宽度，每种有 2×2 和 2×3 两种小块，由 `tools/pack_blocks.py` 从 `away.film` 生成 |
 | `asking.py` | 启动前问清终端能做什么 |
 | `windows.py` | 小窗口：确认、选择、特效、清理 |
 | `progress.py` | 快到期、停住、可以清理的规则。不涉及界面，容易测 |
@@ -49,7 +50,9 @@ uv run ruff check .
 | `terminal.py` | 右边正在运行的 session |
 | `groups.py` | 分组、排序和过滤。不涉及界面，容易测 |
 | `new_session.py`、`complete.py`、`folders.py` | 新建窗口，以及 `/`、`@` 和路径的候选 |
-| `effects.py`、`zodiac.py` | 左上角的特效 |
+| `__main__.py`、`process.py` | 启动入口；在 macOS 上用一份改名的解释器重启自己，活动监视器里才显示 munkin，放在 `~/Library/Caches/munkin` |
+| `effects.py`、`zodiac.py` | 左上角现画的特效和生肖 |
+| `clips.py`、`footage/` | 事先画好的四个特效，以及什么状态播哪一段 |
 | `copying.py`、`keys.py` | 鼠标选字，以及把按键传给 session |
 | `theme.py`、`i18n.py`、`config.py`、`parts.py` | 配色、文字、配置和公用的小部件 |
 

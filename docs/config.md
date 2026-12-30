@@ -55,4 +55,4 @@ If you also keep Claude's own agent view open, both tell you.
 
 ## What the app remembers
 
-The groups you made, the grouping, order, folded groups, the archive, what you pinned or moved, the effect and animal you chose, the names of the last five sessions you took out, the folders of new sessions and what you marked with `d` are kept in `~/.local/state/munkin/state.json`. Delete it to start over.
+The groups you made, the grouping, order, folded groups, the archive, what you pinned or moved, the effect and animal you chose, the folders of new sessions and what you marked with `d` are kept in `~/.local/state/munkin/state.json`. Delete it to start over.
