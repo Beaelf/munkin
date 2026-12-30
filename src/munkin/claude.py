@@ -20,6 +20,7 @@ CONFIG_DIR = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"
 COMMAND_TIMEOUT = 30
 # The last message is always near the end; transcripts can be hundreds of MB
 TRANSCRIPT_TAIL = 512 * 1024
+PULL_LINK = re.compile(r"https://[\w.-]+/[\w./-]+?/(pull|merge_requests)/(\d+)")
 QUESTION_DIALOG = "input needed"
 
 
@@ -74,6 +75,12 @@ class Session:
     message: Message = field(default_factory=Message)
     # Directory of the repository; the same for all its worktrees
     project: str = ""
+    # Links to the pull requests it opened
+    pulls: tuple[str, ...] = ()
+    # What it was started with, the agent it runs as, and what it reported at the end
+    prompt: str = ""
+    agent: str = ""
+    result: str = ""
 
     def __post_init__(self) -> None:
         self.project = self.project or self.cwd
@@ -102,6 +109,18 @@ def read_job(short_id: str) -> dict:
     except (OSError, ValueError):
         return {}
     return job if isinstance(job, dict) else {}
+
+
+def job_pulls(job: dict) -> tuple[str, ...]:
+    children = job.get("children")
+    links = [c.get("href") for c in children if isinstance(c, dict)] if isinstance(children, list) else []
+    return tuple(dict.fromkeys(link for link in links if isinstance(link, str) and PULL_LINK.fullmatch(link)))
+
+
+def job_agent(job: dict) -> str:
+    flags = job.get("respawnFlags")
+    flags = flags if isinstance(flags, list) else []
+    return next((str(name) for flag, name in zip(flags, flags[1:], strict=False) if flag == "--agent"), "")
 
 
 def message_text(entry: dict) -> str:
@@ -199,7 +218,8 @@ def list_sessions(transcripts: Transcripts, dismissed: dict[str, str]) -> list[S
             since=parse_time(job.get("updatedAt")) or parse_time(item.get("startedAt")),
             detail=str(job.get("needs") or job.get("detail") or ""),
             message=transcripts.last_message(item["sessionId"]) if item.get("sessionId") else Message(),
-            project=find_project(item.get("cwd", "")),
+            project=find_project(item.get("cwd", "")), pulls=job_pulls(job), prompt=str(job.get("intent") or ""), agent=job_agent(job),
+            result=str(job["output"].get("result") or "") if isinstance(job.get("output"), dict) else "",
         )
         if session.status == Status.DONE and session.message.asks and dismissed.get(short_id) != session.message.id:
             session.status = Status.MAYBE
@@ -233,6 +253,23 @@ def start(prompt: str, cwd: str, model: str = "", permission: str = "", agent: s
     told = run("--bg", *options, "-n", name_of(prompt), f" {prompt}" if prompt.startswith("-") else prompt, cwd=cwd)
     found = re.search(r"claude attach ([\w-]+)", told)
     return found[1] if found else ""
+
+
+def resume(session_id: str, cwd: str) -> str:
+    """Puts a conversation back into the list. Nothing is sent, so no model runs. Returns its short id."""
+    told = run("--bg", "--resume", session_id, cwd=cwd)
+    found = re.search(r"claude attach ([\w-]+)", told)
+    return found[1] if found else ""
+
+
+def open_ids() -> set[str]:
+    """Full ids of everything in the list, and of sessions open in other terminals."""
+    return {item.get("sessionId", "") for item in json.loads(run("agents", "--json", "--all"))}
+
+
+def read_version() -> str:
+    found = re.match(r"[\d.]+", run("--version"))
+    return found[0].strip(".") if found else ""
 
 
 def stop(short_id: str) -> None:

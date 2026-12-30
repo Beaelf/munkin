@@ -1,7 +1,7 @@
 import time
 
-from wigwag import app as app_module
-from wigwag.terminal import Terminal
+from munkin import app as app_module
+from munkin.terminal import Terminal
 
 SIZE = (150, 40)
 
@@ -110,7 +110,7 @@ async def test_restate(desk, fake):
 
 
 async def test_restate_leaves_a_draft_alone(desk, fake, monkeypatch):
-    monkeypatch.setattr("wigwag.terminal.READY_TIMEOUT", 1)
+    monkeypatch.setattr("munkin.terminal.READY_TIMEOUT", 1)
     (fake.home / "draft").write_text("half a thought")
     async with desk.run_test(size=SIZE) as pilot:
         await until(pilot, lambda: desk.sessions)
@@ -293,7 +293,7 @@ async def test_starts_on_a_session_when_nothing_is_waiting(desk, fake):
 
 
 async def test_takes_the_size_back_from_another_window(desk, fake, monkeypatch):
-    monkeypatch.setattr("wigwag.terminal.SETTLE_SECONDS", 0.1)
+    monkeypatch.setattr("munkin.terminal.SETTLE_SECONDS", 0.1)
     async with desk.run_test(size=SIZE) as pilot:
         await ready(desk, pilot, "aaa1")
         terminal = desk.terminals["aaa1"]
@@ -319,7 +319,7 @@ async def test_takes_the_size_back_from_another_window(desk, fake, monkeypatch):
 
 
 async def test_leaves_the_size_alone_while_another_program_is_in_front(desk, fake, monkeypatch):
-    monkeypatch.setattr("wigwag.terminal.SETTLE_SECONDS", 0.1)
+    monkeypatch.setattr("munkin.terminal.SETTLE_SECONDS", 0.1)
     async with desk.run_test(size=SIZE) as pilot:
         await ready(desk, pilot, "aaa1")
         terminal = desk.terminals["aaa1"]

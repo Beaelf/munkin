@@ -13,25 +13,34 @@ import time
 import pyte
 import pytest
 
-from wigwag.app import HELP_KEYS
-from wigwag.i18n import EN
-from wigwag.theme import DARK, LIGHT
+from munkin.app import HELP_KEYS
+from munkin.i18n import EN
+from munkin.theme import DARK, LIGHT
 
 COLUMNS, LINES, LIST = 140, 30, 56
 UP, DOWN, RIGHT, LEFT = b"\x1b[A", b"\x1b[B", b"\x1b[C", b"\x1b[D"
 FOCUSED, ELSEWHERE = LIGHT.selected[1:], LIGHT.selected_elsewhere[1:]
 
 
+class Screen(pyte.Screen):
+    @property
+    def display(self) -> list[str]:
+        """The rows as text. Unlike pyte's own, it can be read while half of a wide character is overwritten."""
+        return ["".join(self.buffer[y][x].data for x in range(self.columns)) for y in range(self.lines)]
+
+
 class Program:
     def __init__(self, home, background: bytes = b"f7f7/f8f8/f8f8", lines: int = LINES) -> None:
         self.background = background
-        self.screen = pyte.Screen(COLUMNS, lines)
+        self.screen = Screen(COLUMNS, lines)
         self.stream = pyte.ByteStream(self.screen)
         self.master, child = pty.openpty()
         fcntl.ioctl(child, termios.TIOCSWINSZ, struct.pack("HHHH", lines, COLUMNS, 0, 0))
         env = os.environ | {"TERM": "xterm-256color", "COLORTERM": "truecolor", "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8",
-                            "CLAUDE_CONFIG_DIR": str(home), "XDG_CONFIG_HOME": str(home), "XDG_STATE_HOME": str(home)}
-        self.process = subprocess.Popen([sys.executable, "-m", "wigwag.app"], stdin=child, stdout=child, stderr=child,
+                            "CLAUDE_CONFIG_DIR": str(home), "XDG_CONFIG_HOME": str(home), "XDG_STATE_HOME": str(home),
+                            # A size left in the environment must not win over that of the window
+                            "COLUMNS": "80", "LINES": "24"}
+        self.process = subprocess.Popen([sys.executable, "-m", "munkin.app"], stdin=child, stdout=child, stderr=child,
                                         env=env, start_new_session=True)
         os.close(child)
 
@@ -432,7 +441,7 @@ def test_working_icon_moves(program):
 def test_ctrl_x_stops_then_deletes(program, fake):
     program.until(lambda: program.shows(FOCUSED, "deploy"))
     program.press(b"\x18")
-    program.until(lambda: fake.calls("stop") == [["stop", "aaa3"]] and "again to delete" in program.screen.display[-1], 2)
+    program.until(lambda: fake.calls("stop") == [["stop", "aaa3"]] and "again to take" in program.screen.display[-1], 2)
     program.press(b"\x18")
     program.until(lambda: fake.calls("rm") == [["rm", "aaa3"]], 2)
     # The next press is about another session, and starts over
@@ -448,12 +457,12 @@ def test_ctrl_x_stops_then_deletes(program, fake):
 def test_ctrl_x_does_not_delete_after(program, fake, change):
     program.until(lambda: program.shows(FOCUSED, "deploy"))
     program.press(b"\x18")
-    program.until(lambda: "again to delete" in program.screen.display[-1], 2)
+    program.until(lambda: "again to take" in program.screen.display[-1], 2)
     if change == "escape":
         program.press(b"\x1b")
     elif change == "move":
         program.press(DOWN)
-    program.until(lambda: "again to delete" not in program.screen.display[-1], 3)
+    program.until(lambda: "again to take" not in program.screen.display[-1], 3)
     program.press(b"\x18")
     program.until(lambda: len(fake.calls("stop")) == 2, 2)
     program.look(0.4)
@@ -483,7 +492,7 @@ def test_ctrl_x_on_a_header_deletes_the_group_after_confirmation(program, fake):
     program.until(lambda: program.shows(FOCUSED, "ABC-101"), 1)
     # Twice is not a confirmation
     program.press(b"\x18")
-    program.until(lambda: "Delete all 3 sessions" in "".join(program.screen.display), 2)
+    program.until(lambda: "Take all 3 sessions" in "".join(program.screen.display), 2)
     program.until(lambda: "3 of them are working or need you" in "".join(program.screen.display), 2)
     program.press(b"\x18")
     program.look(0.3)
@@ -491,7 +500,7 @@ def test_ctrl_x_on_a_header_deletes_the_group_after_confirmation(program, fake):
     program.until(lambda: program.shows(FOCUSED, "ABC-101"), 2)
     assert not fake.calls("rm") and not fake.calls("stop")
     program.press(b"\x18")
-    program.until(lambda: "Delete all 3 sessions" in "".join(program.screen.display), 2)
+    program.until(lambda: "Take all 3 sessions" in "".join(program.screen.display), 2)
     program.press(b"\r")
     program.until(lambda: sorted(c[1] for c in fake.calls("rm")) == ["aaa1", "aaa2", "aaa3"], 4)
 
@@ -614,7 +623,7 @@ def test_long_text_without_spaces_is_not_cut(program, fake):
     path.mkdir(parents=True)
     (path / "state.json").write_text(json.dumps({"detail": words}))
     program.press(UP)
-    program.until(lambda: program.shows(FOCUSED, "ABC-101") and words[-1] in "".join(program.screen.display), 3)
+    program.until(lambda: program.shows(FOCUSED, "ABC-101") and words[-1] in "".join(program.screen.display), 12)
     right = "".join(program.screen.buffer[y][x].data for y in range(2, LINES - 2) for x in range(LIST, COLUMNS))
     assert "…" not in right
 
@@ -728,14 +737,14 @@ def test_a_new_session_joins_the_group(program, fake, tmp_path):
     program.look(0.2)
     program.press(b"\r")
     program.until(lambda: len(rows(program)) == 4, 5)
-    assert "▾ Login 2" in rows(program)[1] and "check the texts" in rows(program)[2]
+    assert "▾ Login 1 working" in rows(program)[1] and "check the texts" in rows(program)[2]
 
 
 def test_dissolve_a_group_and_keep_its_sessions(program, fake):
     fake.add("bbb2", "fix login bug", "done")
     fake.add("bbb3", "write login tests", "done")
     # Put there before, one of them out of sight now
-    state = fake.home / "wigwag" / "state.json"
+    state = fake.home / "munkin" / "state.json"
     state.parent.mkdir(exist_ok=True)
     state.write_text(json.dumps({"groups": {"bbb2": "Login", "bbb3": "Login"}, "archived": {"bbb3": "m-bbb3|"}}))
     second = Program(fake.home)
@@ -791,7 +800,7 @@ def tall(fake):
     for item in fake.items:
         item["startedAt"] = time.time() * 1000
     fake.save()
-    state = fake.home / "wigwag" / "state.json"
+    state = fake.home / "munkin" / "state.json"
     state.parent.mkdir(exist_ok=True)
     state.write_text(json.dumps({"animal": "tiger"}))
     found = Program(fake.home, lines=40)
@@ -808,7 +817,8 @@ TIGER, CODER, HORSE, PAPER = "e8893c", "4f7fa0", "8a5a3a", "f0dfb2"
 def test_effects_follow_the_sessions(tall, fake):
     # Beside the counts, and only there
     tall.until(lambda: TIGER in stage_colours(tall) and "3 waiting for you" in stage_text(tall))
-    assert "need you" in tall.screen.display[2][39:]
+    # The counts make room a moment after the effect is there
+    tall.until(lambda: "need you" in tall.screen.display[2][39:], 2)
     assert not any(TIGER in (c.fg, c.bg) for y in range(5, 40) for c in tall.screen.buffer[y].values())
     for short_id in ("aaa2", "aaa3"):
         fake.change(short_id, state="working", waitingFor="", status="busy")

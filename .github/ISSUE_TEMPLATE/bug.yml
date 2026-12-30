@@ -8,14 +8,14 @@ body:
     id: what
     attributes:
       label: What happened, and what did you expect?
-      description: Which keys did you press just before? A screenshot helps if something looks wrong.
+      description: Which keys did you press just before? A screenshot helps if something looks wrong. After a crash, add ~/.local/state/munkin/error.log.
     validations:
       required: true
   - type: input
     id: version
     attributes:
       label: Versions
-      description: The output of `wigwag --version` and `claude --version`
+      description: The output of `munkin --version` and `claude --version`
     validations:
       required: true
   - type: input

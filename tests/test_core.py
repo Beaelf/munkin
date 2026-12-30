@@ -8,13 +8,13 @@ import pytest
 from textual import events
 from textual._xterm_parser import XTermParser
 
-from wigwag import app, config, effects, i18n, theme, zodiac
-from wigwag.app import cut_path
-from wigwag.claude import ClaudeError, Message, Session, Status, Transcripts, find_project, list_sessions, name_of, remove, start
-from wigwag.folders import full_path, short_path, suggest
-from wigwag.groups import Grouping, Labels, Order, group_sessions, make_sections, matches
-from wigwag.keys import encode_key, fix_key_names
-from wigwag.terminal import color
+from munkin import app, config, effects, i18n, theme, zodiac
+from munkin.app import cut_path
+from munkin.claude import ClaudeError, Message, Session, Status, Transcripts, find_project, list_sessions, name_of, remove, start
+from munkin.folders import full_path, short_path, suggest
+from munkin.groups import Grouping, Labels, Order, group_sessions, make_sections, matches
+from munkin.keys import encode_key, fix_key_names
+from munkin.terminal import color
 
 PATTERN = config.Config().ticket_pattern
 
@@ -161,9 +161,9 @@ def test_order():
     def names(order: Order, grouping: Grouping = Grouping.PROJECT) -> list[str]:
         return [s.name for section in make_sections(found[::-1], grouping, Labels(pattern), order) for s in section.sessions]
     assert names(Order.NAME) == ["AB-1 a", "AB-1 b", "AB-2 a", "AB-2 b", "AB-3 one", "x", "y"]
-    # Groups and single sessions in one order, whether their names have a ticket or not
-    assert names(Order.STATUS) == ["AB-1 b", "AB-1 a", "y", "x", "AB-2 b", "AB-2 a", "AB-3 one"]
-    assert names(Order.RECENT) == ["AB-2 a", "AB-2 b", "x", "y", "AB-1 b", "AB-1 a", "AB-3 one"]
+    # Groups first, then single sessions, whether their names have a ticket or not; each part in the chosen order
+    assert names(Order.STATUS) == ["AB-1 b", "AB-1 a", "AB-2 b", "AB-2 a", "y", "x", "AB-3 one"]
+    assert names(Order.RECENT) == ["AB-2 a", "AB-2 b", "AB-1 b", "AB-1 a", "x", "y", "AB-3 one"]
     assert names(Order.STATUS, Grouping.GROUP) == ["AB-1 b", "AB-1 a", "AB-2 b", "AB-2 a", "AB-3 one", "y", "x"]
     found += [session("plain", Status.DONE, 7), session("AB-9 late", Status.WORKING, 8)]
     assert names(Order.STATUS).index("AB-9 late") < names(Order.STATUS).index("plain")
@@ -195,8 +195,8 @@ def test_every_key_is_documented_in_its_group(name):
         assert written.replace("/", "") == re.sub(r"[/\s]", "", "".join(key for key, _ in keys))
     # And every key the app reacts to is in the help
     listed = {part for keys in app.HELP_KEYS.values() for key, _ in keys for part in re.split(r" / | ", key)}
-    names = {"slash": "/", "question_mark": "?", "ctrl+s": "Ctrl+S", "escape": None}
-    bound = {names.get(key, key) for b in app.Wigwag.BINDINGS for key in b.key.split(",") if not key.isdigit()} - {None}
+    names = {"slash": "/", "question_mark": "?", "ctrl+s": "Ctrl+S", "ctrl+r": "Ctrl+R", "ctrl+t": "Ctrl+T", "escape": None}
+    bound = {names.get(key, key) for b in app.Munkin.BINDINGS for key in b.key.split(",") if not key.isdigit()} - {None}
     assert bound <= listed
 
 

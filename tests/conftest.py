@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from wigwag import app, claude, config, theme
+from munkin import app, claude, config, errors, theme
 
 PROD, SITE = "/work/shop", "/work/site"
 ASK = "Two ways to do it.\n\nShould I open a separate ticket?"
@@ -34,6 +34,25 @@ class Fake:
         temporary.write_text(json.dumps(self.items))
         temporary.replace(self.home / "sessions.json")
 
+    def job(self, short_id: str, **values) -> None:
+        """What Claude Code keeps about a session besides the list."""
+        folder = self.home / "jobs" / short_id
+        folder.mkdir(parents=True, exist_ok=True)
+        if links := values.pop("pulls", ()):
+            values["children"] = [{"kind": "pr", "id": link, "href": link} for link in links]
+        (folder / "state.json").write_text(json.dumps(values))
+
+    def pull(self, number: int, **values) -> str:
+        """Makes `gh` know a pull request. Returns its link."""
+        (self.home / "pulls").mkdir(exist_ok=True)
+        known = {"title": f"Change {number}", "state": "OPEN", "isDraft": False, "reviewDecision": "", "statusCheckRollup": []}
+        (self.home / "pulls" / str(number)).write_text(json.dumps(known | values))
+        return f"https://github.com/me/shop/pull/{number}"
+
+    def notified(self) -> str:
+        path = self.home / "notified"
+        return path.read_text() if path.exists() else ""
+
     def typed(self, short_id: str) -> str:
         path = self.home / f"typed-{short_id}"
         return path.read_bytes().decode() if path.exists() else ""
@@ -55,11 +74,20 @@ def fake(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{commands}{os.pathsep}{os.environ['PATH']}")
     # Also keeps the tests away from the real clipboard
     (commands / "pbcopy").write_text(f"#!/bin/sh\nexec cat > '{tmp_path}/clipboard'\n")
-    (commands / "pbcopy").chmod(0o755)
+    # Nor may they notify anyone, open a browser or ask GitHub
+    for name in ("osascript", "notify-send"):
+        (commands / name).write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{tmp_path}/notified'\n")
+    (commands / "gh").write_text(f"#!/bin/sh\ncat '{tmp_path}/pulls/'$(basename \"$3\") 2>/dev/null\n")
+    for name in ("pbcopy", "osascript", "notify-send", "gh"):
+        (commands / name).chmod(0o755)
+    for name in ("TERM_PROGRAM", "TMUX", "STY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("TERM", "xterm-256color")
     monkeypatch.delenv("SSH_CONNECTION", raising=False)
     monkeypatch.setenv("FAKE_CLAUDE", str(tmp_path))
     monkeypatch.setattr(claude, "CONFIG_DIR", tmp_path)
     monkeypatch.setattr(config.State.__init__, "__defaults__", (tmp_path / "state.json",))
+    monkeypatch.setattr(errors, "ERROR_FILE", tmp_path / "error.log")
     monkeypatch.setattr(app, "REFRESH_SECONDS", 0.3)
     monkeypatch.setattr(app, "UNDO_SECONDS", 0.8)
     found = Fake(tmp_path)
@@ -73,4 +101,4 @@ def fake(tmp_path, monkeypatch):
 
 @pytest.fixture
 def desk(fake):
-    return app.Wigwag(config.Config(language="en"), theme.LIGHT)
+    return app.Munkin(config.Config(language="en"), theme.LIGHT)

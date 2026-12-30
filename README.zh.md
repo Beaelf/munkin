@@ -1,6 +1,6 @@
-# wigwag
+# munkin
 
-> **wigwag**：挥旗打信号。每个等你的 session 都在朝你挥旗，直到你回应。
+> **munkin**：来自阿拉伯语 mumkin，本义「可能」，也是人们常说的「可以吗？」。事情它去办，只在需要时来问你一句。
 
 在一个终端窗口里管理所有 [Claude Code](https://code.claude.com/docs) 后台 session：左边的列表把同一件事的 session 放在一起，右边就是选中的 session，可以直接打字。
 
@@ -10,17 +10,17 @@
 
 ## 什么时候用得上
 
-同时开着好几个后台 session，经常要想「哪个在等我」「这几个是不是同一件事」。官方 agent view 一个 session 占一行；wigwag 把同一件事的放在一起，并带你逐个处理等你的事。
+同时开着好几个后台 session，经常要想「哪个在等我」「这几个是不是同一件事」。官方 agent view 一个 session 占一行；munkin 把同一件事的放在一起，并带你逐个处理等你的事。
 
 两边是同一批 session，随时可以换着用。
 
 ## 安装
 
-需要 Python 3.11+，以及支持 `claude agents` 的 Claude Code。目前在 macOS 和 Claude Code 2.1.358 上使用；Linux 理论上可以，还没有试过。
+需要 Python 3.11+，以及支持 `claude agents` 的 Claude Code。主要在 macOS 上使用，Claude Code 版本 2.1.358。Linux 只跑过自动测试，还没有在真机上用过，可能会有问题。
 
 ```
-uv tool install git+https://github.com/Beaelf/wigwag
-wigwag
+uv tool install git+https://github.com/Beaelf/munkin
+munkin
 ```
 
 ## 怎么用
@@ -47,6 +47,12 @@ wigwag
 - 按 `/`，输入 ticket 号或名字里的字，列表只剩匹配的；`Esc` 恢复。
 - 按 `f`，右边铺满整个窗口。
 
+### 看清每件事到哪了
+
+- **PR**：session 提了 PR，那一行会显示编号和状态：`✓` 可以合并，`✗` 要处理，`…` 在等别人。按 `w` 打开。
+- **单子**：[配一条查单子的命令](docs/config.zh.md#单子的状态)，组标题上就有状态，快到期和停住的标红。
+- **不用一直盯着**：有事等你、做完或失败时，系统会弹通知。
+
 ### 开始一件新的事
 
 按 `n`，输入要做的事，回车。默认用选中 session 的目录和组。
@@ -58,8 +64,9 @@ wigwag
 ### 列表太长
 
 - **暂时不用看**：按 `a` 归档。session 不会停，有新消息会自己回来。
-- **已经做完**：按两下 `Ctrl+X`，停止并从列表删除。对话记录还在，可以用 `claude --resume` 找回。
-- **换个排法**：`g` 换分组，`t` 换排序，`z` 全部收起。
+- **已经做完**：按 `c`，列出可以清理的，勾选后一起移出列表；只移一个就按两下 `Ctrl+X`。
+- **找回来**：移出列表的对话都还在，按 `h` 放回来接着聊。
+- **换个排法**：`g` 换分组，`t` 换排序，`z` 全部收起，`Ctrl+T` 置顶。
 
 按 `?` 随时查看全部按键。
 
@@ -73,7 +80,9 @@ wigwag
 
 ## 隐私
 
-不上传任何数据，只在本机运行 `claude` 命令、读取 Claude Code 的文件。
+没有服务器，不收集任何数据。程序在本机运行 `claude` 命令、读取 Claude Code 的文件；只有两处会连出去，都用你自己的账号：用 `gh` 向 GitHub 查 session 提的 PR，以及你自己配置的查单子命令。
+
+出错退出时，详情写在本机的 `~/.local/state/munkin/error.log`，要不要发给我们由你决定。
 
 ## 开发
 

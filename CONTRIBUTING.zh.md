@@ -2,7 +2,7 @@
 
 [English](CONTRIBUTING.md)
 
-问题和想法写到 [issues](https://github.com/Beaelf/wigwag/issues)。比修 bug 更大的改动，先开 issue 说清楚要做成什么样，再写代码。
+问题和想法写到 [issues](https://github.com/Beaelf/munkin/issues)。比修 bug 更大的改动，先开 issue 说清楚要做成什么样，再写代码。
 
 ## 准备
 
@@ -10,7 +10,7 @@
 
 ```
 uv sync
-uv run wigwag          # 打开的是你真实的 session
+uv run munkin          # 打开的是你真实的 session
 uv run pytest -n auto      # 用假的 claude 命令，不会碰你的 session
 uv run ruff check .
 ```
@@ -33,9 +33,13 @@ uv run ruff check .
 
 ## 代码在哪
 
-| `src/wigwag/` 下的文件 | 作用 |
+| `src/munkin/` 下的文件 | 作用 |
 |---|---|
-| `app.py` | 主界面、按键和小窗口 |
+| `app.py` | 主界面和按键 |
+| `windows.py` | 小窗口：确认、选择、特效、清理 |
+| `progress.py` | 快到期、停住、可以清理的规则。不涉及界面，容易测 |
+| `pulls.py`、`tickets.py`、`lookup.py` | 查 PR 和单子，不让列表等着 |
+| `history.py`、`notify.py`、`errors.py` | 以前的对话、通知、出错后的记录 |
 | `claude.py` | 所有和 Claude Code 打交道的部分 |
 | `terminal.py` | 右边正在运行的 session |
 | `groups.py` | 分组、排序和过滤。不涉及界面，容易测 |

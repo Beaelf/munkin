@@ -47,9 +47,13 @@ class InOrder:
     """Runs the bindings of a field as the keys come in. Textual handles letters first and Backspace or arrows a moment later,
     which mixes them up when they arrive together."""
 
+    def is_for_another(self, event: events.Key) -> bool:
+        """The focus has moved on. What was typed before a click still belongs here."""
+        return self.screen.focused not in (self, None) and event.time >= self.screen.clicked_at
+
     async def run_binding(self, event: events.Key) -> bool:
         """Whether the key is dealt with."""
-        if self.screen.focused not in (self, None):
+        if self.is_for_another(event):
             # Sent here before an earlier key moved on to another field
             event.stop()
             event.prevent_default()
@@ -71,7 +75,7 @@ class Prompt(InOrder, TextArea):
 
     async def _on_key(self, event: events.Key) -> None:
         screen, key = self.screen, event.key
-        if screen.focused is not self:
+        if self.is_for_another(event):
             await self.run_binding(event)
             return
         if screen.menu_open and key in ("up", "down"):
@@ -190,6 +194,7 @@ class NewSession(ModalScreen[bool]):
     def __init__(self, draft: Draft, known: list[str], group_in: Callable[[str], str]) -> None:
         super().__init__()
         self.draft, self.known, self.group_in = draft, known, group_in
+        self.clicked_at = 0.0
         self.folders: list[str] = []
         self.folder_index = 0
         self.folders_open = False
@@ -239,6 +244,11 @@ class NewSession(ModalScreen[bool]):
         self.query_one("#new-more").display = False
         self.folder_changed()
         self.set_focus(self.query_one("#new-prompt"))
+
+    def _forward_event(self, event: events.Event) -> None:
+        if isinstance(event, events.MouseDown):
+            self.clicked_at = event.time
+        super()._forward_event(event)
 
     def on_click(self, event: events.Click) -> None:
         if event.widget is self:

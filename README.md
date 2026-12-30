@@ -1,6 +1,6 @@
-# wigwag
+# munkin
 
-> **wigwag** *(verb)*: to signal by waving a flag. Every session that needs you waves until you answer.
+> **munkin**: from *mumkin*, "possible" in Arabic, and what people say for "may I?". It gets the work done and comes to you with one question.
 
 Manage all your [Claude Code](https://code.claude.com/docs) background sessions in one terminal window. The list on the left keeps sessions of the same work together. On the right is the selected session itself, ready to type into.
 
@@ -10,17 +10,17 @@ Manage all your [Claude Code](https://code.claude.com/docs) background sessions 
 
 ## When it helps
 
-You run several background sessions and keep asking yourself which one is waiting for you, and which ones belong together. Claude Code's own agent view gives each session a row. wigwag puts the sessions of the same work together and takes you through the ones that need you.
+You run several background sessions and keep asking yourself which one is waiting for you, and which ones belong together. Claude Code's own agent view gives each session a row. munkin puts the sessions of the same work together and takes you through the ones that need you.
 
 Both show the same sessions, so you can switch between them at any time.
 
 ## Install
 
-You need Python 3.11+ and a Claude Code that has `claude agents`. Used on macOS with Claude Code 2.1.358; Linux should work but has not been tried yet.
+You need Python 3.11+ and a Claude Code that has `claude agents`. Made for and used on macOS, with Claude Code 2.1.358. On Linux only the automatic tests run; nobody has used it there yet, so expect rough edges.
 
 ```
-uv tool install git+https://github.com/Beaelf/wigwag
-wigwag
+uv tool install git+https://github.com/Beaelf/munkin
+munkin
 ```
 
 ## How to use it
@@ -47,6 +47,12 @@ A git repository is one project, with its worktrees. If something spans several 
 - Press `/` and type a ticket or part of a name to narrow the list. `Esc` brings it back.
 - Press `f` to give the session the whole window.
 
+### See how far everything is
+
+- **Pull requests:** a session that opened one shows its number and how it stands: `✓` ready to merge, `✗` needs work, `…` waits for others. `w` opens it.
+- **Tickets:** [set a command that looks them up](docs/config.md#how-a-ticket-stands), and headers show their status, with what is due soon or lies still in red.
+- **No need to watch:** you get a notification when a session needs you, is done, or failed.
+
 ### Start something new
 
 Press `n`, type what to do, and press `Enter`. The new session uses the folder and the group of the selected one.
@@ -58,8 +64,9 @@ For another folder, press `↓`, then `←` `→` for the ones used before, or t
 ### The list gets long
 
 - **Not now:** `a` archives a session. It keeps running, and comes back when it has something new.
-- **Finished:** `Ctrl+X` twice stops it and deletes it from the list. The conversation is kept; `claude --resume` finds it.
-- **Another arrangement:** `g` changes the grouping, `t` the order, `z` folds everything.
+- **Finished:** `c` lists what may be cleared away, and takes out what you tick. For a single one, press `Ctrl+X` twice.
+- **Back again:** the conversations are all kept. `h` puts one back into the list.
+- **Another arrangement:** `g` changes the grouping, `t` the order, `z` folds everything, `Ctrl+T` keeps one at the top.
 
 Press `?` for all keys at any time.
 
@@ -72,7 +79,9 @@ Press `?` for all keys at any time.
 
 ## Privacy
 
-Nothing is uploaded. wigwag runs the `claude` command and reads Claude Code's files on your machine.
+There is no server and nothing is collected. munkin runs the `claude` command and reads Claude Code's files on your machine. Two things reach out, both with your own account: `gh` asks GitHub about the pull requests of your sessions, and the ticket command does whatever you set it to.
+
+After a crash, the details are in `~/.local/state/munkin/error.log` on your machine. Sending them is up to you.
 
 ## Development
 

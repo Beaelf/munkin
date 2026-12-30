@@ -23,25 +23,30 @@ from textual import events, on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.screen import ModalScreen
 from textual.strip import Strip
 from textual.timer import Timer
 from textual.widgets import ContentSwitcher, Input, OptionList, Static
 from textual.widgets.option_list import Option
 
-from . import claude, effects, zodiac
+from . import claude, effects, history, notify, progress, pulls, tickets, zodiac
 from .claude import ClaudeError, Session, Status, find_project
 from .complete import Catalog
 from .config import Config, ConfigError, State, load_config
 from .copying import Selectable, copy_with_command
+from .errors import write_error
 from .folders import cut_path, short_path
-from .groups import ARCHIVED, FINISHED, Group, Grouping, Label, Labels, Order, Section, make_sections, matches, sort_key
+from .groups import ARCHIVED, PINNED, Group, Grouping, Label, Labels, Order, Section, make_sections, matches, move, sort_key
 from .i18n import RESTATE_PROMPT, Texts
 from .keys import fix_key_names
+from .lookup import Lookup
 from .new_session import Draft, NewSession
 from .parts import MARKER, ON_CLICK, styled
+from .progress import FINISHED, Progress
+from .pulls import MARKS, OVER, Pull, PullState
 from .terminal import Terminal
 from .theme import PALETTES, Message, Palette, PlainCode, detect_palette, markdown_theme
+from .tickets import Ticket, TicketError
+from .windows import Choice, ClearPicker, Dialog, EffectPicker, Picker
 
 REFRESH_SECONDS = 3
 # Time to change your mind after pressing a number
@@ -57,6 +62,13 @@ ATTACH_DELAY = 0.25
 # Views kept open, so going back to a session is instant and a draft in its input survives
 MAX_TERMINALS = 4
 LIST_WIDTH = 56
+# How long an answer about a pull request or a ticket is good for
+PULL_SECONDS = 180
+TICKET_SECONDS = 600
+# A new name takes a moment to arrive in the list
+RENAME_SECONDS = 20
+# The oldest Claude Code this was used with
+TESTED_VERSION = (2, 1, 358)
 # In a lower window the list needs the rows more than the animal does
 ANIMAL_MIN_HEIGHT = 32
 # The effects are wider than the animal alone; the counts stand beside them
@@ -77,15 +89,17 @@ HELP_KEYS = {
                   ("Ctrl+\\", "key.full_typing")],
     "help.waiting": [("Tab", "key.next"), ("1-9", "key.answer"), ("u", "key.undo"), ("m", "key.restate"), ("d", "key.dismiss")],
     "help.arrange": [("/", "key.filter"), ("g / Ctrl+S", "key.group_by"), ("t", "key.sort_by"), ("Space", "key.fold"),
-                     ("z", "key.fold_all"), ("v", "key.move_to_group"), ("a", "key.archive")],
-    "help.manage": [("n", "key.new"), ("Ctrl+X", "key.stop_delete"), ("s", "key.stop"), ("x", "key.remove")],
+                     ("z", "key.fold_all"), ("v", "key.move_to_group"), ("a", "key.archive"), ("Ctrl+T", "key.pin"),
+                     ("Shift+↑ ↓", "key.place")],
+    "help.manage": [("n", "key.new"), ("Ctrl+R", "key.rename"), ("w", "key.pull"), ("h", "key.history"), ("c", "key.clear"),
+                    ("Ctrl+X", "key.stop_delete"), ("s", "key.stop"), ("x", "key.remove")],
     "help.other": [("o", "key.official"), ("e", "key.effect"), ("p", "key.animal"), ("?", "key.help"), ("q", "key.quit")],
 }
 # What stands left and right in the help window
-HELP_COLUMNS = (("help.move", "help.waiting"), ("help.arrange", "help.manage", "help.other"))
+HELP_COLUMNS = (("help.move", "help.waiting", "help.other"), ("help.arrange", "help.manage"))
 
 # As shown at the bottom, and as Textual calls them
-KEY_NAMES = {"→": "right", "←": "left", "Ctrl+Z": "ctrl+z", "Ctrl+X": "ctrl+x", "Esc": "escape",
+KEY_NAMES = {"→": "right", "←": "left", "Ctrl+Z": "ctrl+z", "Ctrl+X": "ctrl+x", "Ctrl+R": "ctrl+r", "Ctrl+T": "ctrl+t", "Esc": "escape",
              "Ctrl+\\": "ctrl+backslash", "Tab": "tab", "Space": "space", "/": "slash", "?": "question_mark"}
 
 # Marks the icon of a session that is working
@@ -116,198 +130,10 @@ class Pending:
     timer: Timer
 
 
-class Dialog(ModalScreen[bool]):
-    BINDINGS = [Binding("escape,question_mark,q", "close(False)"), Binding("enter", "close(True)")]
-
-    def __init__(self, title: str, body: object, hint: str) -> None:
-        super().__init__()
-        self.title_text, self.body, self.hint = title, body, hint
-
-    def compose(self) -> ComposeResult:
-        with Vertical(id="dialog"):
-            yield Static(styled(self.title_text, "bold"))
-            yield Static(self.body, id="dialog-body")
-            hint = Text()
-            parts = self.hint.split("    ")
-            for index, part in enumerate(parts):
-                # "Enter confirm    Esc cancel", or only a way to close
-                click = f"screen.close({index == 0 and len(parts) > 1})"
-                hint.append(part, style=Style(color=self.app.palette.muted, meta={ON_CLICK: click})).append("    ")
-            yield Static(hint)
-
-    def on_click(self, event: events.Click) -> None:
-        if event.widget is self:
-            # Outside the box
-            self.dismiss(False)
-
-    def action_close(self, confirmed: bool) -> None:
-        self.dismiss(confirmed)
-
-
-@dataclass(frozen=True)
-class Choice:
-    label: str
-    # The group to put the sessions into; empty takes them out
-    name: str = ""
-    hint: str = ""
-
-
-class Picker(ModalScreen[Choice | None]):
-    """One line to type into, and what can be done with it below."""
-    BINDINGS = [Binding("escape", "close"), Binding("up", "move(-1)", priority=True), Binding("down", "move(1)", priority=True)]
-
-    def __init__(self, title: str, value: str, choices: Callable[[str], list[Choice]]) -> None:
-        super().__init__()
-        self.title_text, self.value, self.choices = title, value, choices
-        self.shown: list[Choice] = []
-
-    def compose(self) -> ComposeResult:
-        with Vertical(id="dialog"):
-            yield Static(styled(self.title_text, "bold"))
-            yield Input(self.value, id="picker-line", select_on_focus=False, placeholder=self.app.text("group.placeholder"))
-            yield OptionList(id="picker-list")
-            yield Static(styled(self.app.text("group.keys"), self.app.palette.muted))
-
-    def on_mount(self) -> None:
-        self.query_one("#picker-list").can_focus = False
-        self.show_choices(self.value)
-
-    def on_click(self, event: events.Click) -> None:
-        if event.widget is self:
-            self.dismiss(None)
-
-    @on(Input.Changed)
-    def typed(self, event: Input.Changed) -> None:
-        self.show_choices(event.value)
-
-    def show_choices(self, typed: str) -> None:
-        self.shown = self.choices(" ".join(typed.split()))
-        self.query_one(OptionList).clear_options()
-        self.draw_choices(0)
-
-    def draw_choices(self, chosen: int) -> None:
-        # Drawn here, because the library's highlight does not follow our colours
-        palette, box = self.app.palette, self.query_one(OptionList)
-        box.clear_options()
-        for index, choice in enumerate(self.shown):
-            is_chosen = index == chosen
-            line = styled(MARKER if is_chosen else " ", palette.accent).append(f" {choice.label}", style="bold" if is_chosen else "")
-            box.add_option(line.append(f"   {choice.hint}", style=palette.muted))
-        if self.shown:
-            box.highlighted = chosen
-
-    def action_move(self, step: int) -> None:
-        if self.shown:
-            self.draw_choices(((self.query_one(OptionList).highlighted or 0) + step) % len(self.shown))
-
-    @on(Input.Submitted)
-    def submitted(self) -> None:
-        if self.shown:
-            self.dismiss(self.shown[self.query_one(OptionList).highlighted or 0])
-
-    @on(OptionList.OptionSelected)
-    def clicked(self, event: OptionList.OptionSelected) -> None:
-        self.dismiss(self.shown[event.option_index])
-
-    def action_close(self) -> None:
-        self.dismiss(None)
-
-
-class EffectPicker(ModalScreen[tuple[str, str] | None]):
-    """Every effect and animal, playing while you look for the one you want. Gives back both."""
-    BINDINGS = [
-        Binding("escape,q", "close(False)"), Binding("enter", "close(True)"),
-        Binding("up", "move(-1)"), Binding("down,e", "move(1)"), Binding("left", "move_animal(-1)"), Binding("right,p", "move_animal(1)"),
-    ]
-
-    def __init__(self, choice: str, animal: str) -> None:
-        super().__init__()
-        self.choice, self.animal = choice, animal
-        self.player = effects.Player()
-        self.player.choose(choice)
-        self.had_animal = False
-
-    def compose(self) -> ComposeResult:
-        with Vertical(id="dialog"):
-            yield Static(styled(self.app.text("effect.title"), "bold"))
-            with Horizontal(id="effects"):
-                yield Static(id="effect-list")
-                with Vertical():
-                    yield Static(id="effect-preview")
-                    yield Static(id="effect-when")
-            yield Static(id="effect-animals")
-            yield Static(id="effect-keys")
-
-    def on_mount(self) -> None:
-        self.draw_choices()
-        self.play()
-        self.set_interval(effects.FRAME_SECONDS, self.play)
-
-    def on_click(self, event: events.Click) -> None:
-        if event.widget is self:
-            self.dismiss(None)
-
-    def play(self) -> None:
-        # What follows the sessions does so here too
-        self.player.mood, self.player.long_waiting = self.app.player.mood, self.app.player.long_waiting
-        self.player.tick()
-        palette = self.app.palette
-        self.query_one("#effect-preview", Static).update(self.player.draw(self.animal, self.app.nudge_words, palette))
-        if self.has_animal != self.had_animal:
-            # Following the sessions, it may come and go
-            self.draw_choices()
-
-    @property
-    def has_animal(self) -> bool:
-        return self.player.showing in effects.WITH_ANIMAL
-
-    def draw_choices(self) -> None:
-        palette, text, lines, names, hint = self.app.palette, self.app.text, [], Text(), Text()
-        self.had_animal = self.has_animal
-        for index, choice in enumerate(effects.CHOICES):
-            is_chosen, name = choice == self.choice, text(f"effect.{choice or 'auto'}")
-            line = styled(MARKER if is_chosen else " ", palette.accent)
-            lines.append(line.append(f" {name}", style=Style(bold=is_chosen, meta={ON_CLICK: f"screen.pick({index})"})))
-        self.query_one("#effect-list", Static).update(Text("\n").join(lines))
-        self.query_one("#effect-when", Static).update(styled(text(f"effect.{self.choice or 'auto'}.when"), palette.muted))
-        # Only where there is an animal to choose. The line stays, so that nothing moves
-        for index, animal in enumerate(zodiac.NAMES if self.has_animal else ()):
-            style = Style(color=palette.accent, bold=True, underline=True) if animal == self.animal else Style(color=palette.muted)
-            names.append(text(f"animal.{animal}"), style=style + Style(meta={ON_CLICK: f"screen.pick_animal({index})"})).append("  ")
-        self.query_one("#effect-animals", Static).update(names)
-        clicks = {"effect.keys": "", "effect.animal_keys": "", "effect.enter": "screen.close(True)", "effect.escape": "screen.close(False)"}
-        for key, click in clicks.items():
-            if self.has_animal or key != "effect.animal_keys":
-                hint.append(text(key), style=Style(color=palette.muted, meta={ON_CLICK: click} if click else None)).append("    ")
-        self.query_one("#effect-keys", Static).update(hint)
-
-    def action_pick(self, index: int) -> None:
-        if effects.CHOICES[index] != self.choice:
-            self.choice = effects.CHOICES[index]
-            self.player.choose(self.choice)
-            self.draw_choices()
-            self.play()
-
-    def action_pick_animal(self, index: int) -> None:
-        self.animal = zodiac.NAMES[index]
-        self.draw_choices()
-        self.play()
-
-    def action_move(self, step: int) -> None:
-        self.action_pick((effects.CHOICES.index(self.choice) + step) % len(effects.CHOICES))
-
-    def action_move_animal(self, step: int) -> None:
-        if self.has_animal:
-            self.action_pick_animal((zodiac.NAMES.index(self.animal) + step) % len(zodiac.NAMES))
-
-    def action_close(self, confirmed: bool) -> None:
-        self.dismiss((self.choice, self.animal) if confirmed else None)
-
-
 class SessionList(OptionList):
     # Bound here because OptionList scrolls sideways on the arrow, and the screen moves focus on Tab, before the app sees them
     BINDINGS = [Binding("right", "app.enter_session"), Binding("space", "app.fold"), Binding("tab", "app.next_waiting"),
-                Binding("ctrl+x", "app.stop_or_delete")]
+                Binding("ctrl+x", "app.stop_or_delete"), Binding("shift+up", "app.place(-1)"), Binding("shift+down", "app.place(1)")]
 
     frame = 0
 
@@ -326,7 +152,11 @@ class SessionList(OptionList):
         if index is None or self.get_option_at_index(index).disabled:
             return
         self.highlighted = index
-        if event.chain == 2 or self.app.current_header():
+        if event.style.meta.get(ON_CLICK):
+            # The app does what the text says, but only once
+            if event.chain > 1:
+                event.stop()
+        elif event.chain == 2 or self.app.current_header():
             self.action_select()
 
     def render_line(self, y: int) -> Strip:
@@ -352,7 +182,7 @@ class SessionList(OptionList):
         self.refresh()
 
 
-class Wigwag(App):
+class Munkin(App):
     CSS = f"""
     Screen, #list, #line {{ background: ansi_default; color: ansi_default; }}
     #head {{ height: 2; }}
@@ -396,11 +226,12 @@ class Wigwag(App):
     #line.open {{ display: block; }}
     #keys {{ height: 2; padding: 0 1; border-top: solid $desk-line; }}
     /* See-through, so the list stays in view above */
+    #clear-scroll {{ height: auto; max-height: 14; margin: 1 0; scrollbar-size-vertical: 0; }}
     #effects {{ height: 8; margin-top: 1; }}
     #effect-list {{ width: 27; }}
     #effect-preview {{ height: 6; }}
     #effect-animals {{ height: 1; margin-bottom: 1; }}
-    Dialog, Picker, NewSession, EffectPicker {{ align: center bottom; background: transparent; }}
+    Dialog, Picker, NewSession, EffectPicker, ClearPicker {{ align: center bottom; background: transparent; }}
     #dialog {{ width: 100%; height: auto; max-height: 100%; border: round $desk-line; padding: 1 2; background: ansi_default; }}
     NewSession #dialog {{ padding: 0 2; border-title-color: ansi_default; border-title-style: bold; }}
     #dialog-body {{ padding: 1 0; }}
@@ -414,7 +245,8 @@ class Wigwag(App):
         Binding("u", "undo"), Binding("m", "restate"), Binding("d", "dismiss"),
         Binding("n", "new"), Binding("slash", "filter"), Binding("s", "stop"), Binding("x", "remove"),
         Binding("z", "fold_all"), Binding("g,ctrl+s", "group_by"), Binding("t", "sort_by"), Binding("a", "archive"), Binding("f", "full"),
-        Binding("v", "move_to_group"),
+        Binding("v", "move_to_group"), Binding("w", "open_pull"), Binding("h", "history"), Binding("c", "clear"),
+        Binding("ctrl+r", "rename"), Binding("ctrl+t", "pin"),
         Binding("o", "official"), Binding("e", "choose_effect"), Binding("p", "choose_animal"),
         Binding("question_mark", "help"), Binding("escape", "cancel"), Binding("q", "quit"),
     ]
@@ -438,6 +270,15 @@ class Wigwag(App):
         self.list_error = ""
         self.grouping = Grouping(self.state.grouping) if self.state.grouping in list(Grouping) else Grouping.PROJECT
         self.order = Order(self.state.order) if self.state.order in list(Order) else Order.NAME
+        self.pulls: Lookup[Pull] = Lookup(pulls.fetch, PULL_SECONDS, lambda p: p.state in OVER)
+        self.tickets: Lookup[Ticket] = Lookup(self.fetch_ticket, TICKET_SECONDS)
+        self.ticket_error = ""
+        # Session id -> its old name, its new one, and when it was renamed
+        self.renamed: dict[str, tuple[str, str, datetime]] = {}
+        # Just put back into the list, so that it waits is no news
+        self.restored: set[str] = set()
+        # To select as soon as it is in the list
+        self.wanted = ""
         self.last_archived: list[str] = []
         # The session a second Ctrl+X deletes
         self.armed: Session | None = None
@@ -448,6 +289,8 @@ class Wigwag(App):
         self.player.choice = self.state.effect if self.state.effect in effects.CHOICES else ""
         self.player.gone = [*self.state.gone]
         self.stage_shown = Text()
+        # Where the details are after a crash
+        self.error_file: Path | None = None
         self.query_text = ""
         self.input_mode = ""
         # Folder -> its skills and agents, kept so that they are there at once the next time
@@ -483,6 +326,7 @@ class Wigwag(App):
         self.list_box.focus()
         self.refresh_sessions()
         self.set_interval(REFRESH_SECONDS, self.refresh_sessions)
+        self.check_version()
         self.set_interval(SPINNER_SECONDS, self.list_box.spin)
         self.set_interval(effects.FRAME_SECONDS, self.play)
 
@@ -600,9 +444,13 @@ class Wigwag(App):
             sessions, error = None, str(failure)
         self.call_from_thread(self.show_sessions, sessions, error)
 
+    @property
+    def is_drawn(self) -> bool:
+        """False while the app is closing. Answers and timers may still come in then."""
+        return bool(self.screen_stack) and all(self.screen_stack[0].query(name) for name in ("#list", "#top", "#title", "#keys"))
+
     def show_sessions(self, sessions: list[Session] | None, error: str) -> None:
-        if not all(self.screen_stack[0].query(name) for name in ("#list", "#top", "#title", "#keys")):
-            # The answer came back while the app was closing
+        if not self.is_drawn:
             return
         self.list_error = error
         if sessions is not None:
@@ -610,13 +458,22 @@ class Wigwag(App):
                 # Marked while the list was being read
                 if session.status == Status.MAYBE and self.state.dismissed.get(session.id) == session.message.id:
                     session.status = Status.DONE
+            self.keep_new_names(sessions)
             before, self.sessions = self.sessions, sessions
             self.follow_sessions(before)
+            if self.loaded:
+                self.tell_news(before)
+            self.look_up([url for s in sessions for url in s.pulls], [t for s in sessions if (t := self.ticket_name(s))])
             known = {s.id for s in sessions}
             for gone in [i for i in self.terminals if i not in known]:
                 self.drop_terminal(gone)
         first, self.loaded = not self.loaded, True
         self.reload()
+        if found := next((s for s in self.sessions if s.id == self.wanted), None):
+            self.wanted = ""
+            self.show_session(found)
+            self.reload()
+            self.select(found.id)
         if first and not self.go_next_waiting():
             # A session, not the header above it
             if shown := next((s for section in self.sections() if not self.is_folded(section) for s in section.sessions), None):
@@ -633,9 +490,15 @@ class Wigwag(App):
     def sections(self) -> list[Section]:
         names = {status: self.text(f"status.{status}") for status in Status}
         found = [s for s in self.sessions if matches(s, self.query_text, names, self.labels.of(s).name)]
+        places = {session_id: place for place, session_id in enumerate(self.state.places)}
+        found.sort(key=lambda s: sort_key(s, self.order, places))
         shown = [s for s in found if not self.is_archived(s)]
-        sections = make_sections(shown, self.grouping, self.labels, self.order)
-        if archived := sorted((s for s in found if self.is_archived(s)), key=lambda s: sort_key(s, self.order)):
+        pinned = [s for s in shown if s.id in self.state.pinned]
+        rest = [s for s in shown if s.id not in self.state.pinned]
+        sections = make_sections(rest, self.grouping, self.labels, self.order, places, lambda s: self.progress_of(s).is_urgent)
+        if pinned:
+            sections.insert(0, Section(PINNED, "", [Group(s.project, "", [s]) for s in pinned]))
+        if archived := [s for s in found if self.is_archived(s)]:
             sections.append(Section(ARCHIVED, "", [Group(s.project, "", [s]) for s in archived]))
         return sections
 
@@ -659,6 +522,8 @@ class Wigwag(App):
             return self.text(f"section.{header.key}")
         if header.kind == ARCHIVED:
             return self.text("section.archived")
+        if header.kind == PINNED:
+            return self.text("section.pinned")
         return f"{header.name} · {Path(header.project).name}" if header.project else header.name or self.text("section.no_group")
 
     def selected_id(self) -> str:
@@ -699,15 +564,132 @@ class Wigwag(App):
         left = Text(" " * indent)
         left.append(STATUS_ICON[session.status], style=Style(color=style, meta={SPINNER: session.status == Status.WORKING})).append(" ")
         left.append(name, style="" if session.needs_me or session.status == Status.WORKING else self.palette.muted)
-        return spread(left, Text(f"{self.text(f'status.{session.status}')} {self.age(session.since)}".strip(), style=style))
+        # Inside a group its header says how the work stands
+        how = self.progress_of([session])
+        right = self.facts(how, 1) if not is_shown else self.pull_fact(how)
+        if right:
+            right.append("  ")
+        if how.still and not is_shown:
+            style = self.palette.urgent
+        return spread(left, right.append(f"{self.text(f'status.{session.status}')} {self.age(session.since)}".strip(), style=style))
+
+    # ---- how the work stands ----
+
+    def ticket_name(self, session: Session) -> str:
+        name = self.labels.of(session).name
+        return name if self.config.ticket_command and not name.startswith("-") and self.config.ticket_pattern.fullmatch(name) else ""
+
+    def ticket_of(self, session: Session) -> Ticket | None:
+        return self.tickets.get(self.ticket_name(session))
+
+    def progress_of(self, sessions: list[Session]) -> Progress:
+        shown = [s for s in sessions if not self.is_archived(s)]
+        return progress.measure(shown, self.ticket_of(shown[0]) if shown else None, self.pulls.get, datetime.now().astimezone())
+
+    def pull_fact(self, how: Progress) -> Text:
+        fact, state = Text(), how.pull_state
+        if state is None:
+            return fact
+        if len(how.links) == 1:
+            words = pulls.number(how.links[0]) + (MARKS[state] if state in MARKS else f" {self.text(f'pull.{state}')}")
+        else:
+            words = self.text("pull.all_merged") if state == PullState.MERGED else self.text("pull.count", n=len(how.links))
+        colour = {PullState.FAILED: self.palette.urgent, PullState.READY: self.palette.accent}.get(state, self.palette.muted)
+        return fact.append(words, style=Style(color=colour, meta={ON_CLICK: "app.open_pull"}))
+
+    def facts(self, how: Progress, room: int = 100) -> Text:
+        """How a piece of work stands. What does not fit goes, the least important first. `room` 1 is for a row of its own."""
+        found = []
+        if how.due_in is not None:
+            days = how.due_in
+            key = "due.over" if days < 0 else f"due.{days}" if days < 2 else "due.days"
+            found.append(styled(self.text(key, n=abs(days)), self.palette.urgent))
+        if how.still and room > 1:
+            found.append(styled(self.text("still", n=how.still), self.palette.urgent))
+        if pull := self.pull_fact(how):
+            found.append(pull)
+        if room > 1 and how.ticket and how.ticket.status:
+            style = self.palette.muted if how.ticket.closed else self.palette.accent
+            # What matters first when there is no room, but read first
+            if sum(cell_len(f.plain) + 2 for f in found) + cell_len(how.ticket.status) <= room:
+                found.insert(0, styled(how.ticket.status, style))
+        while room > 1 and found and sum(cell_len(f.plain) + 2 for f in found) - 2 > room:
+            found.pop()
+        return Text("  ").join(found)
+
+    @work(thread=True)
+    def look_up(self, links: list[str], names: list[str]) -> None:
+        # The list is there long before the first answer
+        changed = [self.pulls.refresh(links), self.tickets.refresh(names)]
+        if any(changed):
+            self.call_from_thread(self.looked_up)
+
+    def looked_up(self) -> None:
+        if self.is_drawn:
+            self.reload()
+
+    def fetch_ticket(self, name: str) -> Ticket | None:
+        try:
+            return tickets.fetch(self.config.ticket_command, name)
+        except TicketError as error:
+            if not self.ticket_error:
+                # Once is enough to know that the command does not work
+                self.ticket_error = str(error)
+                self.call_from_thread(self.notify, self.text("ticket.failed", name=name, reason=str(error)), severity="warning",
+                                      timeout=15, markup=False)
+            return None
+
+    # ---- news ----
+
+    def tell_news(self, before: list[Session]) -> None:
+        """Tells the system about sessions that now need me, are done or failed, unless I am looking at them."""
+        old = {s.id: s.status for s in before}
+        told = (Status.WAITING, Status.MAYBE, Status.DONE, Status.FAILED)
+        news = [s for s in self.sessions if s.status in told and old.get(s.id) != s.status and s.id not in self.restored]
+        self.restored &= {s.id for s in self.sessions if s.id not in old}
+        looked_at = self.current_session() if self.app_focus else None
+        # Marked by hand as no question
+        news = [s for s in news if not (looked_at and s.id == looked_at.id) and (old.get(s.id), s.status) != (Status.MAYBE, Status.DONE)]
+        if not news or not self.config.notifications:
+            return
+        if len(news) == 1:
+            title = f"{news[0].name} · {self.text(f'status.{news[0].status}')}"
+            body = news[0].detail or next(iter(news[0].message.text.strip().splitlines()[-1:]), "")
+        else:
+            title = self.text("news.title", n=len(news))
+            count = {status: sum(s.status == status for s in news) for status in told}
+            body = " · ".join(self.text(f"news.{status}", n=n) for status, n in count.items() if n)
+        self.tell_system(title, body)
+
+    def tell_system(self, title: str, body: str) -> None:
+        if (sequence := notify.terminal_sequence(title, body)) and self._driver:
+            self._driver.write(sequence)
+            self._driver.flush()
+        else:
+            self.run_worker(partial(notify.show_with_system, title, body), thread=True)
+
+    @work(thread=True)
+    def check_version(self) -> None:
+        try:
+            found = claude.read_version()
+        except (ClaudeError, OSError):
+            return
+        if found and tuple(int(part) for part in found.split(".")) < TESTED_VERSION:
+            tested = ".".join(map(str, TESTED_VERSION))
+            self.call_from_thread(self.notify, self.text("version.old", found=found, tested=tested), severity="warning", timeout=10)
 
     def header_line(self, header: Section | Group) -> Text:
         waiting = sum(s.needs_me for s in header.sessions)
+        working = sum(s.status is Status.WORKING for s in header.sessions)
         is_section, folded = isinstance(header, Section), self.is_folded(header)
         # A status names itself, and the rows of an open section show who is waiting
-        if waiting and (header.kind in (Grouping.PROJECT, Grouping.GROUP) and folded if is_section else True):
+        shows_state = header.kind in (Grouping.PROJECT, Grouping.GROUP, PINNED) and folded if is_section else True
+        if waiting and shows_state:
             right = Text(self.text("group.waiting", n=waiting), style=self.palette.wait)
-        elif is_section and header.kind == Grouping.PROJECT and not folded:
+        elif working and shows_state:
+            # Why a group is above finished sessions, also when it is folded
+            right = Text(self.text("top.working", n=working), style=self.palette.accent)
+        elif is_section and header.kind in (Grouping.PROJECT, PINNED) and not folded:
             right = Text()
         else:
             right = Text(self.text("group.count", n=len(header.sessions)), style=self.palette.muted)
@@ -720,6 +702,10 @@ class Wigwag(App):
                 left.stylize(self.palette.muted)
         else:
             left = styled(f"   {arrow}", self.palette.muted).append(title, style="bold")
+        if header.name:
+            room = ROW_WIDTH - cell_len(left.plain) - cell_len(right.plain) - 4
+            if room > 1 and (facts := self.facts(self.progress_of(header.sessions), room)):
+                left.append("  ").append(facts)
         return spread(left, right)
 
     def options(self) -> list[Option]:
@@ -796,6 +782,8 @@ class Wigwag(App):
         self.draw()
 
     def attach_if_live(self) -> None:
+        if not self.is_drawn:
+            return
         session = self.current_session()
         if session and session.live and session.id not in self.terminals:
             self.open_terminal(session)
@@ -939,7 +927,8 @@ class Wigwag(App):
                 pairs.insert(1, ("d", "key.dismiss"))
             line = keys(*pairs, ("f", "key.full"), ("Ctrl+X", "key.stop_delete"), ("?", "key.help"))
         elif session:
-            line = keys(("→", "key.open"), ("f", "key.full"), ("Tab", "key.next"), ("v", "key.move_to_group"),
+            pull = [("w", "key.pull")] if session.pulls else []
+            line = keys(("→", "key.open"), ("f", "key.full"), ("Tab", "key.next"), *pull, ("v", "key.move_to_group"),
                         ("g", "key.group_by"), ("t", "key.sort_by"), ("Ctrl+X", "key.stop_delete"), ("?", "key.help"))
         else:
             line = keys(("Space", "key.fold"), ("z", "key.fold_all"), ("g", "key.group_by"), ("t", "key.sort_by"), ("Tab", "key.next"),
@@ -1039,6 +1028,9 @@ class Wigwag(App):
 
     def action_sort_by(self) -> None:
         self.order = self.order.next
+        if self.order == Order.MANUAL and not self.state.places:
+            # Nothing was moved yet
+            self.order = self.order.next
         self.state.order = str(self.order)
         self.state.save()
         self.reload()
@@ -1117,6 +1109,61 @@ class Wigwag(App):
                 if session in header.sessions:
                     self.set_folded(header, False)
 
+    def action_place(self, step: int) -> None:
+        """Moves the selected session or group up or down."""
+        if self.query_text:
+            self.notify(self.text("place.filter"), severity="warning")
+            return
+        selected = self.selected_id()
+        if isinstance(self.current_header(), Section):
+            self.notify(self.text("place.section"), severity="warning")
+        elif places := move(self.sections(), selected, step):
+            if self.order != Order.MANUAL:
+                self.notify(self.text("place.done"), timeout=4)
+            self.order, self.state.places = Order.MANUAL, places
+            self.state.order = str(self.order)
+            self.state.save()
+            self.reload()
+            self.select(selected)
+
+    def action_pin(self) -> None:
+        session = self.current_session()
+        if not session:
+            self.notify(self.text("pin.select"), severity="warning")
+            return
+        known = {s.id for s in self.sessions}
+        pinned = [i for i in self.state.pinned if i in known]
+        self.state.pinned = [i for i in pinned if i != session.id] if session.id in pinned else [session.id, *pinned]
+        # One out of sight is not at the top
+        self.state.archived.pop(session.id, None)
+        self.state.save()
+        self.show_session(session)
+        self.reload()
+
+    # ---- pull requests ----
+
+    def action_open_pull(self) -> None:
+        session, header = self.current_session(), self.current_header()
+        links = list(dict.fromkeys(url for s in ([session] if session else header.sessions if header else []) for url in s.pulls))
+        if not links:
+            self.notify(self.text("pull.none"), severity="warning")
+        elif len(links) == 1:
+            self.open_url(links[0])
+        else:
+            def choices(typed: str) -> list[Choice]:
+                found = []
+                for url in links:
+                    pull = self.pulls.get(url) or Pull()
+                    label = f"{pulls.number(url)} {pull.title}".strip()
+                    if typed.lower() in label.lower():
+                        found.append(Choice(label, url, self.text(f"pull.{pull.state}")))
+                return found
+            self.push_screen(Picker(self.text("pull.which"), "", choices, self.text("pull.search")), self.pull_chosen)
+
+    def pull_chosen(self, choice: Choice | None) -> None:
+        if choice:
+            self.open_url(choice.name)
+
     # ---- answering ----
 
     def action_answer(self, number: int) -> None:
@@ -1188,8 +1235,13 @@ class Wigwag(App):
 
     @work
     async def send(self, session: Session, message: str) -> None:
-        if not await self.open_terminal(session).send_message(message):
+        await self.deliver_text(session, message)
+
+    async def deliver_text(self, session: Session, message: str) -> bool:
+        sent = await self.open_terminal(session).send_message(message)
+        if not sent:
             self.notify(self.text("send.draft"), severity="warning")
+        return sent
 
     def action_dismiss(self) -> None:
         session = self.current_session()
@@ -1200,6 +1252,101 @@ class Wigwag(App):
             self.reload()
 
     # ---- managing ----
+
+    def action_rename(self) -> None:
+        session = self.current_session()
+        if not session:
+            # The name of a group is changed where it was given
+            self.action_move_to_group()
+        elif session.waiting_for:
+            self.notify(self.text("rename.dialog"), severity="warning")
+        else:
+            def choices(typed: str) -> list[Choice]:
+                if not typed or typed == session.name:
+                    return [Choice(self.text("group.keep"))]
+                return [Choice(self.text("group.rename", old=session.name, new=typed), typed)]
+            self.push_screen(Picker(self.text("rename.title"), session.name, choices, self.text("rename.placeholder")),
+                             partial(self.rename_chosen, session))
+
+    @work
+    async def rename_chosen(self, session: Session, choice: Choice | None) -> None:
+        if not choice or not choice.name:
+            return
+        if await self.deliver_text(session, f"/rename {choice.name}"):
+            self.renamed[session.id] = session.name, choice.name, datetime.now()
+            self.keep_new_names(self.sessions)
+            self.reload()
+
+    def keep_new_names(self, sessions: list[Session]) -> None:
+        for session in sessions:
+            old, new, since = self.renamed.get(session.id, ("", "", datetime.now()))
+            if session.name == old and (datetime.now() - since).total_seconds() < RENAME_SECONDS:
+                session.name = new
+            elif session.name != new:
+                self.renamed.pop(session.id, None)
+
+    @work(thread=True, exclusive=True, group="history")
+    def action_history(self) -> None:
+        try:
+            found = history.list_past()
+        except (ClaudeError, OSError, ValueError) as error:
+            self.call_from_thread(self.notify, str(error), severity="error", markup=False)
+            return
+        self.call_from_thread(self.show_history, found)
+
+    def show_history(self, found: list[history.Past]) -> None:
+        if len(self.screen_stack) > 1:
+            # Another window was opened while the files were read
+            return
+        if not found:
+            self.notify(self.text("history.none"))
+            return
+        by_id = {past.session_id: past for past in found}
+
+        def choices(typed: str) -> list[Choice]:
+            words = typed.lower().split()
+            fitting = [p for p in found if all(w in f"{p.name} {self.group_of_past(p)} {p.project}".lower() for w in words)]
+            return [Choice(p.name, p.session_id, f"{short_path(p.project)}   {self.text('history.ago', age=self.age(p.since))}")
+                    for p in fitting]
+
+        def chosen(choice: Choice | None) -> None:
+            if choice:
+                self.restore(by_id[choice.name])
+        self.push_screen(Picker(self.text("history.title", n=len(found)), "", choices, self.text("history.search")), chosen)
+
+    def group_of_past(self, past: history.Past) -> str:
+        return self.state.groups.get(past.session_id, "")
+
+    @work(thread=True)
+    def restore(self, past: history.Past) -> None:
+        # The folder may be gone, as a worktree is once its session was deleted
+        folder = next((place for place in (past.cwd, past.project) if os.path.isdir(place)), "")
+        try:
+            if not folder:
+                raise ClaudeError(self.text("history.no_folder", path=past.cwd))
+            with self.command_lock:
+                new_id = claude.resume(past.session_id, folder)
+        except (ClaudeError, OSError) as error:
+            self.call_from_thread(self.notify, self.text("history.failed", reason=str(error)), severity="error", timeout=15, markup=False)
+            return
+        self.call_from_thread(self.came_back, new_id, past)
+
+    def came_back(self, new_id: str, past: history.Past) -> None:
+        self.restored.add(new_id)
+        self.wanted = new_id
+        self.notify(self.text("history.done", name=past.name), timeout=5, markup=False)
+        self.refresh_sessions()
+
+    def action_clear(self) -> None:
+        found = progress.leftovers(self.sessions, self.ticket_of, self.pulls.get, datetime.now().astimezone(), set(self.state.pinned))
+        if not found:
+            self.notify(self.text("clear.none"))
+            return
+
+        def chosen(ids: list[str] | None) -> None:
+            # Some may have started again while the window was open
+            self.delete([s for s in self.sessions if s.id in (ids or ()) and s.status in FINISHED])
+        self.push_screen(ClearPicker(found), chosen)
 
     @work(thread=True)
     def run_command(self, command: Callable[..., None], *args: str) -> None:
@@ -1265,6 +1412,8 @@ class Wigwag(App):
         for session in sessions:
             self.drop_terminal(session.id)
             self.run_command(claude.remove, session.id)
+        if sessions:
+            self.notify(self.text("remove.done", n=len(sessions)), timeout=5)
 
     def action_remove(self) -> None:
         self.disarm()
@@ -1396,25 +1545,37 @@ class Wigwag(App):
                 rows.append((styled(self.text(title), "bold"), ""))
                 rows += [(Text(key, style=self.palette.accent), self.text(label)) for key, label in HELP_KEYS[title]]
             columns.append(rows)
-        columns[0] += [("", ""), (Text(self.text("key.mouse"), style=self.palette.accent), self.text("key.copy"))]
+        columns[1] += [("", ""), (Text(self.text("key.mouse"), style=self.palette.accent), self.text("key.copy"))]
         grid = Table.grid(padding=(0, 2))
         for left, right in zip_longest(*columns, fillvalue=("", "")):
             grid.add_row(*left, *right)
         self.push_screen(Dialog(self.text("help.title"), grid, self.text("close")))
 
 
+    def _handle_exception(self, error: Exception) -> None:
+        # Textual shows it on the screen, which is gone with the window
+        self.error_file = write_error(error, version("munkin"))
+        super()._handle_exception(error)
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(prog="wigwag", description="A terminal workspace for Claude Code background sessions.")
-    parser.add_argument("--version", action="version", version=version("wigwag"))
+    parser = argparse.ArgumentParser(prog="munkin", description="A terminal workspace for Claude Code background sessions.")
+    parser.add_argument("--version", action="version", version=version("munkin"))
     parser.parse_args()
     try:
         config = load_config()
         fix_key_names()
     except ConfigError as error:
-        sys.exit(f"wigwag: {error}")
+        sys.exit(f"munkin: {error}")
     if not shutil.which("claude"):
         sys.exit(Texts(config.language)("error.no_claude"))
-    Wigwag(config, PALETTES.get(config.theme) or detect_palette()).run()
+    # Some shells and tools export a fixed size. It would win over the real one, here and in the sessions we show
+    for name in ("COLUMNS", "LINES"):
+        os.environ.pop(name, None)
+    desk = Munkin(config, PALETTES.get(config.theme) or detect_palette())
+    desk.run()
+    if desk.error_file:
+        sys.exit(desk.text("error.crash", path=desk.error_file))
 
 
 if __name__ == "__main__":

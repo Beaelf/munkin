@@ -1,5 +1,5 @@
 [project]
-name = "wigwag"
+name = "munkin"
 version = "0.1.0"
 description = "A terminal workspace for Claude Code background sessions: grouped by ticket, with the live session next to the list."
 readme = "README.md"
@@ -8,7 +8,7 @@ requires-python = ">=3.11"
 dependencies = ["textual>=8.0,<9", "pyte>=0.8.2,<0.9"]
 
 [project.scripts]
-wigwag = "wigwag.app:main"
+munkin = "munkin.app:main"
 
 [dependency-groups]
 dev = ["pytest>=8", "pytest-asyncio>=0.24", "pytest-xdist>=3.6", "ruff>=0.8"]

@@ -23,7 +23,8 @@ def places(fake, tmp_path, monkeypatch):
 def window(places, program):  # noqa: F811
     program.until(lambda: program.shows(FOCUSED, "fix login"))
     program.press(b"n")
-    program.until(lambda: "New session" in text(program), LATER)
+    # Down to its last line, which may be drawn later than its title
+    program.until(lambda: "New session" in text(program) and any(line.strip().startswith("╰") for line in program.screen.display), LATER)
     return program
 
 
@@ -142,8 +143,8 @@ def test_find_a_new_folder_on_disk_and_go_into_folders(window, fake, places):
     # Faster than anyone types
     window.press(b"\r\r")
     assert cwd_of_new(window, fake).endswith("/shop/src")
-    state = json.loads(window.until(lambda: (fake.home / "wigwag" / "state.json").exists()
-                                    and (fake.home / "wigwag" / "state.json").read_text(), LATER))
+    state = json.loads(window.until(lambda: (fake.home / "munkin" / "state.json").exists()
+                                    and (fake.home / "munkin" / "state.json").read_text(), LATER))
     assert state["folders"][0].endswith("/shop/src")
 
 
@@ -205,7 +206,7 @@ def test_a_group_belongs_to_its_project(places, program, fake):  # noqa: F811
     program.press(b"\r")
     program.until(lambda: started(fake), LATER)
     program.look(0.5)
-    groups = json.loads((fake.home / "wigwag" / "state.json").read_text())["groups"]
+    groups = json.loads((fake.home / "munkin" / "state.json").read_text())["groups"]
     assert "new1" not in groups
 
 
@@ -219,6 +220,17 @@ def test_choose_with_the_mouse(window, fake):
     window.press(b"\r")
     window.until(lambda: started(fake), LATER)
     assert started(fake)[:7] == ["--bg", "--model", "sonnet", "--permission-mode", "acceptEdits", "--agent", "tester"]
+
+
+def test_text_typed_right_before_a_click_is_kept(window, fake):
+    window.until(lambda: "tester" in field(window, "Agent"), LATER)
+    y = next(y for y, line in enumerate(window.screen.display) if "sonnet" in line)
+    x = window.screen.display[y].index("sonnet") + 2
+    # All in one go, so that the click is there before the letters are dealt with
+    window.press(b"check the texts" + f"\x1b[<0;{x};{y + 1}M\x1b[<0;{x};{y + 1}m".encode())
+    window.until(lambda: "▌sonnet" in text(window) and "check the texts" in text(window), LATER)
+    window.press(b"\r")
+    window.until(lambda: started(fake), LATER)
 
 
 def test_many_folders_scroll_and_nothing_is_painted_in_foreign_colours(window, places):

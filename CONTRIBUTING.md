@@ -2,7 +2,7 @@
 
 [中文](CONTRIBUTING.zh.md)
 
-Bugs and ideas go into [issues](https://github.com/Beaelf/wigwag/issues). For anything larger than a fix, open an issue before writing code, so that we agree on what it should do.
+Bugs and ideas go into [issues](https://github.com/Beaelf/munkin/issues). For anything larger than a fix, open an issue before writing code, so that we agree on what it should do.
 
 ## Set up
 
@@ -10,7 +10,7 @@ You need [uv](https://docs.astral.sh/uv/). Claude Code is not needed for the tes
 
 ```
 uv sync
-uv run wigwag          # your real sessions
+uv run munkin          # your real sessions
 uv run pytest -n auto      # a fake `claude`, never your sessions
 uv run ruff check .
 ```
@@ -33,9 +33,13 @@ uv run ruff check .
 
 ## Where things are
 
-| File in `src/wigwag/` | What it does |
+| File in `src/munkin/` | What it does |
 |---|---|
-| `app.py` | The main screen, its keys and small windows |
+| `app.py` | The main screen and its keys |
+| `windows.py` | Small windows: questions, choices, effects, clearing away |
+| `progress.py` | What is due, lies still, or can be cleared away. No interface, easy to test |
+| `pulls.py`, `tickets.py`, `lookup.py` | Asking `gh` and the ticket command without making the list wait |
+| `history.py`, `notify.py`, `errors.py` | Earlier conversations, notifications, and the file after a crash |
 | `claude.py` | Everything that talks to Claude Code |
 | `terminal.py` | The live session on the right |
 | `groups.py` | Groups, order and filter. No interface, easy to test |

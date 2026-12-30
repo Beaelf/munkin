@@ -27,24 +27,32 @@
 
 | Key | What it does |
 |---|---|
-| `/` | Filter by part of a name, or by status, as in `s:done`. `Esc` clears it |
+| `/` | Filter, see below. `Esc` clears it |
 | `g` / `Ctrl+S` | Group by project → status → group |
-| `t` | Sort by name → status → latest. By status and latest, a group stands where its first session would |
+| `t` | Sort by name → status → latest → by hand, once something was moved. Groups always come first, then single sessions, both in the chosen order; a group counts as its first session. By status, what is marked red leads its part |
 | `Space` | Fold or unfold one group |
 | `z` | Fold everything: groups first, then projects. The third press unfolds all |
 | `v` | Put the selected session into a group: one that exists, or a new name; or take it out. On the header of a group made by hand: rename it, or dissolve it and keep its sessions |
 | `a` | Archive, or take out of the archive. On a header: archive what is finished in it |
+| `Ctrl+T` | Keep at the top; again to release. It is only about the place and does not keep the process running |
+| `Shift+↑ ↓` | Move the selected session or group; groups stay above single sessions. The order is then "by hand", and what is new comes on top of its part |
 
-Grouping, order, folded groups and the archive are remembered for the next run.
+Grouping, order, folded groups, the archive and what is pinned are remembered for the next run.
 
 ## Manage sessions
 
 | Key | What it does |
 |---|---|
 | `n` | New session. Starts in the folder and the group of the selected session; folder, model, permissions and agent can be changed |
-| `Ctrl+X` | Stop. Again within 2 seconds: delete from the list, `Esc` keeps it. On a header: delete the whole group, after a confirmation |
+| `Ctrl+R` | Rename, in Claude's own view too. On the header of a group made by hand: rename the group |
+| `w` | Open its pull request in the browser, or choose if there are several. A click on the number does the same |
+| `h` | Earlier sessions: every conversation of any project that is not in the list. The one you choose comes back, and does nothing until you write |
+| `c` | Clear away: lists sessions whose ticket is closed, whose pull requests are merged, or that finished long ago. The ticked ones leave the list |
+| `Ctrl+X` | Stop. Again within 2 seconds: take it out of the list, `Esc` keeps it. On a header: the whole group, after a confirmation |
 | `s` | Stop only |
-| `x` | Delete, after a confirmation |
+| `x` | Take it out of the list, after a confirmation |
+
+Taking a session out of the list never deletes the conversation; `h` finds it again. How long it is kept is up to `cleanupPeriodDays` of Claude Code. A worktree that Claude made for the session is deleted with it. If something in there is not committed or pushed, Claude Code refuses and says why.
 
 In the window for a new session:
 
@@ -81,3 +89,16 @@ While you write what to do, you can also type:
 | Drag | | Select text; it is copied when you let go |
 
 The grouping and order at the top and the key hints at the bottom can be clicked too.
+
+## What a filter can be
+
+Press `/` and type. Several, separated by spaces, must all match:
+
+| Type | Finds |
+|---|---|
+| `payment` | Sessions and groups with this in their name |
+| `n:payment` | The same, and those that were told so at the start |
+| `s:done` | By status |
+| `#304`, or the link | The session that opened this pull request |
+| `a:reviewer` | Sessions that run as this agent |
+| `o:rollback` | Those that report this as their result; `o:` alone finds all with a result |

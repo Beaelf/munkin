@@ -12,7 +12,19 @@ args = sys.argv[1:]
 with (home / "calls.log").open("a") as log:
     log.write(json.dumps(args) + "\n")
 
-if args[0] == "agents":
+def listed():
+    return json.loads((home / "sessions.json").read_text())
+
+
+if args[0] == "--version":
+    print((home / "version").read_text() if (home / "version").exists() else "2.1.358 (Claude Code)")
+elif args[:2] == ["--bg", "--resume"]:
+    if (home / "nostart").exists():
+        sys.exit("No conversation found with that id.")
+    item = {"id": args[2].removeprefix("full-"), "sessionId": args[2], "name": "back again", "state": "blocked", "cwd": os.getcwd()}
+    (home / "sessions.json").write_text(json.dumps([*listed(), item]))
+    print(f"backgrounded\n  claude attach {item['id']}   open it")
+elif args[0] == "agents":
     print((home / "sessions.json").read_text())
 elif args[0] == "-p" and not (home / "nocatalog").exists():
     commands = [{"name": "cn", "description": "Answer in Chinese"}, {"name": "tools:check", "description": "Check\nit all"},

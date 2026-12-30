@@ -2,12 +2,13 @@
 import json
 import os
 import re
+import shlex
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-CONFIG_FILE = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "wigwag" / "config.toml"
-STATE_FILE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "wigwag" / "state.json"
+CONFIG_FILE = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "munkin" / "config.toml"
+STATE_FILE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "munkin" / "state.json"
 
 # ABC-123 or #123
 DEFAULT_TICKET_PATTERN = r"[A-Z][A-Z0-9]+-\d+|(?<![\w&/])#\d+\b"
@@ -28,8 +29,20 @@ class Config:
     theme: str = ""
     # What the `m` key sends: a text or "/skill"; empty means the built-in text
     restate_prompt: str = ""
+    # Looks up how a ticket stands. "{ticket}" is replaced, or the ticket comes last
+    ticket_command: str = ""
+    # When a session needs me, is done or failed
+    notifications: bool = True
     # The effects and the animal at the top left
     animal: bool = True
+
+
+def split_command(command: str) -> list[str]:
+    try:
+        return shlex.split(command)
+    except ValueError:
+        # A quote is missing
+        return []
 
 
 def load_config(path: Path = CONFIG_FILE) -> Config:
@@ -38,9 +51,13 @@ def load_config(path: Path = CONFIG_FILE) -> Config:
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
         config = Config(re.compile(raw.get("ticket_pattern", DEFAULT_TICKET_PATTERN), re.I), raw.get("language", ""), raw.get("theme", ""))
-        config.animal = raw.get("animal", True)
-        if not isinstance(config.animal, bool):
-            raise ConfigError(f"{path}: animal is true or false")
+        for name in ("animal", "notifications"):
+            setattr(config, name, raw.get(name, True))
+            if not isinstance(getattr(config, name), bool):
+                raise ConfigError(f"{path}: {name} is true or false")
+        config.ticket_command = raw.get("ticket_command", "")
+        if not isinstance(config.ticket_command, str) or "ticket_command" in raw and not split_command(config.ticket_command):
+            raise ConfigError(f"{path}: ticket_command is a command, such as \"my-ticket {{ticket}}\"")
         if prompt_file := raw.get("restate_prompt_file"):
             config.restate_prompt = (path.parent / Path(prompt_file).expanduser()).read_text(encoding="utf-8")
         if skill := raw.get("restate_skill"):
@@ -73,6 +90,9 @@ class State:
         self.archived: dict[str, str] = read("archived", dict)
         # Session id, short and full -> name of the group it was put into
         self.groups: dict[str, str] = read("groups", dict)
+        # Sessions kept at the top, and the order of all of them as moved by hand
+        self.pinned: list[str] = [i for i in read("pinned", list) if isinstance(i, str)]
+        self.places: list[str] = [i for i in read("places", list) if isinstance(i, str)]
         # Where sessions were started, the latest first
         self.folders: list[str] = read("folders", list)
         self.grouping: str = read("grouping", str)
@@ -90,6 +110,7 @@ class State:
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         data = {"dismissed": self.dismissed, "archived": self.archived, "groups": self.groups, "folders": self.folders,
+                "pinned": self.pinned, "places": self.places,
                 "grouping": self.grouping, "order": self.order, "animal": self.animal, "effect": self.effect,
                 "gone": self.gone, "folded": sorted(self.folded)}
         temporary = self.path.with_suffix(".tmp")
