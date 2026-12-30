@@ -16,7 +16,7 @@
 
 ## 安装
 
-需要 Python 3.11+，以及支持 `claude agents` 的 Claude Code。主要在 macOS 上使用，Claude Code 版本 2.1.358。Linux 只跑过自动测试，还没有在真机上用过，可能会有问题。
+需要 Python 3.11+，以及支持 `claude agents` 的 Claude Code。主要在 macOS 上使用，Claude Code 版本 2.1.358；列表、启动、打开和停止在 2.1.200 以来的版本上也测过。Linux 只跑过自动测试，还没有在真机上用过，可能会有问题。
 
 ```
 uv tool install git+https://github.com/Beaelf/munkin

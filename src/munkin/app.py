@@ -55,8 +55,8 @@ MAX_TERMINALS = 4
 # How long an answer about a pull request or a ticket is good for
 PULL_SECONDS = 180
 TICKET_SECONDS = 600
-# The oldest Claude Code this was used with
-TESTED_VERSION = (2, 1, 358)
+# The oldest Claude Code this was tried with
+TESTED_VERSION = (2, 1, 200)
 
 
 # In the same groups and order as docs/keys.md

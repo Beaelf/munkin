@@ -16,7 +16,7 @@ Both show the same sessions, so you can switch between them at any time.
 
 ## Install
 
-You need Python 3.11+ and a Claude Code that has `claude agents`. Made for and used on macOS, with Claude Code 2.1.358. On Linux only the automatic tests run; nobody has used it there yet, so expect rough edges.
+You need Python 3.11+ and a Claude Code that has `claude agents`. Made for and used on macOS, with Claude Code 2.1.358; listing, starting, opening and stopping also work with versions back to 2.1.200. On Linux only the automatic tests run; nobody has used it there yet, so expect rough edges.
 
 ```
 uv tool install git+https://github.com/Beaelf/munkin
