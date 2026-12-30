@@ -6,7 +6,7 @@ Manage all your [Claude Code](https://code.claude.com/docs) background sessions 
 
 [中文](README.zh.md) · [All keys](docs/keys.md) · [Settings](docs/config.md) · [Effects](docs/effects.md)
 
-![The list of sessions on the left, grouped by project and ticket, and the selected session on the right](docs/screenshot.png)
+![The list of sessions on the left, grouped by project and ticket, and the selected session on the right with an answer being typed](docs/screenshot.png)
 
 ## When it helps
 

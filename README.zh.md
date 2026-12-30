@@ -6,7 +6,7 @@
 
 [English](README.md) · [全部按键](docs/keys.zh.md) · [配置](docs/config.zh.md) · [特效](docs/effects.zh.md)
 
-![左边是按项目和 ticket 分组的 session 列表，右边是选中的 session](docs/screenshot.png)
+![左边是按项目和 ticket 分组的 session 列表，右边是选中的 session，正在输入回复](docs/screenshot.png)
 
 ## 什么时候用得上
 
