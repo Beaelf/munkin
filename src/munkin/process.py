@@ -29,6 +29,10 @@ def build(home: Path, real: Path) -> None:
         (draft / "bin").mkdir(parents=True)
         (draft / "lib").mkdir()
         shutil.copy2(real, draft / "bin" / NAME)
+        if "Python.app" in real.parts:
+            # Signed together with its app, and macOS ends it at once anywhere else. The copy gets a signature of this computer
+            subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", draft / "bin" / NAME],
+                           check=True, timeout=CHECK_SECONDS, capture_output=True)
         (draft / "lib" / version).symlink_to(Path(sys.prefix, "lib", version))
         for library in Path(sys.base_prefix, "lib").glob("libpython*.dylib"):
             (draft / "lib" / library.name).symlink_to(library)
